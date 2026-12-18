@@ -1,0 +1,117 @@
+name: AlphaCr v2 Turbo Trainer (Public Unlimited Free Minutes)
+
+on:
+  schedule:
+    - cron: '0 */6 * * *' # Every 6 hours (4 runs/day)
+  workflow_dispatch:
+    inputs:
+      matches:
+        description: 'Self-play training matches per run'
+        required: false
+        default: '300'
+      force_adopt:
+        description: 'Adopt candidate even if A/B win rate < 51.5% (true/false)'
+        required: false
+        default: 'false'
+
+concurrency:
+  group: alphacr-train
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  train-alphacr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout public trainer repo
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Train & A/B Benchmark AlphaCr v2
+        id: train
+        env:
+          AC_MATCHES: ${{ github.event.inputs.matches || '300' }}
+          FORCE_ADOPT: ${{ github.event.inputs.force_adopt || 'false' }}
+        run: |
+          node - << 'NODE'
+          const { execFileSync } = require("child_process");
+          const fs = require("fs");
+
+          const curFile = "alphacr_w.json";
+          const candFile = "/tmp/ac_cand.json";
+          const matches = String(process.env.AC_MATCHES || "300");
+          const forceAdopt = String(process.env.FORCE_ADOPT || "false") === "true";
+
+          console.log(`Training AlphaCr candidate (${matches} matches)...`);
+          const tOut = execFileSync(process.execPath, ["alphacr_train.js", "train"], {
+            env: { ...process.env, AC_CUR: curFile, AC_OUT: candFile, AC_MATCHES: matches },
+            encoding: "utf8",
+            maxBuffer: 1 << 24
+          });
+          console.log(tOut);
+
+          console.log("Running 120-match swapped-side A/B benchmark (10-over + 20-over)...");
+          const b10 = execFileSync(process.execPath, ["alphacr_train.js", "bench", "60", "10"], {
+            env: { ...process.env, AC_CUR: curFile, AC_CAND: candFile },
+            encoding: "utf8"
+          });
+          const b20 = execFileSync(process.execPath, ["alphacr_train.js", "bench", "60", "20"], {
+            env: { ...process.env, AC_CUR: curFile, AC_CAND: candFile },
+            encoding: "utf8"
+          });
+          const r10 = JSON.parse(/ACAB (.*)/.exec(b10)[1]);
+          const r20 = JSON.parse(/ACAB (.*)/.exec(b20)[1]);
+          const c = (r10.c || 0) + (r20.c || 0);
+          const o = (r10.o || 0) + (r20.o || 0);
+          const n = c + o;
+          const win = c / Math.max(1, n);
+          const ec = ((r10.rc || 0) + (r20.rc || 0)) / Math.max(1, (r10.bc || 0) + (r20.bc || 0)) * 6;
+          const eo = ((r10.ro || 0) + (r20.ro || 0)) / Math.max(1, (r10.bo || 0) + (r20.bo || 0)) * 6;
+          console.log(`A/B Result: candidate won ${(win*100).toFixed(1)}% (${c}/${n}), RPO ${ec.toFixed(2)} vs ${eo.toFixed(2)}`);
+
+          const ok = forceAdopt || win >= 0.515 || (win >= 0.505 && ec >= eo + 0.20);
+          if (ok) {
+            const cur = JSON.parse(fs.readFileSync(curFile, "utf8"));
+            const cand = JSON.parse(fs.readFileSync(candFile, "utf8"));
+            cand.gen = (cur.gen || 0) + 1;
+            fs.writeFileSync(curFile, JSON.stringify(cand));
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `adopted=true\ngen=${cand.gen}\nwin=${(win*100).toFixed(1)}\ngames=${cand.games}\n`);
+            console.log(`ADOPTED Gen ${cand.gen} (${cand.games} games)!`);
+          } else {
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `adopted=false\n`);
+            console.log("Candidate rejected — keeping current weights.");
+          }
+          NODE
+
+      - name: Commit new weights to public trainer repo
+        if: steps.train.outputs.adopted == 'true'
+        run: |
+          git config user.name "alphacr-bot"
+          git config user.email "alphacr-bot@users.noreply.github.com"
+          git add alphacr_w.json
+          git commit -m "AlphaCr Gen ${{ steps.train.outputs.gen }} (${{ steps.train.outputs.games }} games, ${{ steps.train.outputs.win }}% WR)"
+          git push
+
+      - name: Sync new weights to private game repo
+        if: steps.train.outputs.adopted == 'true' && env.GAME_REPO_TOKEN != '' && env.GAME_REPO != ''
+        env:
+          GAME_REPO_TOKEN: ${{ secrets.GAME_REPO_TOKEN }}
+          GAME_REPO: ${{ secrets.GAME_REPO }}
+        run: |
+          git clone --depth 1 "https://x-access-token:${GAME_REPO_TOKEN}@github.com/${GAME_REPO}.git" /tmp/game-repo
+          cp alphacr_w.json /tmp/game-repo/alphacr_w.json
+          mkdir -p /tmp/game-repo/public
+          cp alphacr_w.json /tmp/game-repo/public/alphacr_w.json
+          cd /tmp/game-repo
+          git config user.name "alphacr-bot"
+          git config user.email "alphacr-bot@users.noreply.github.com"
+          git add alphacr_w.json public/alphacr_w.json
+          git diff --cached --quiet || git commit -m "Auto-sync AlphaCr Gen ${{ steps.train.outputs.gen }} (${{ steps.train.outputs.games }} games, ${{ steps.train.outputs.win }}% WR)"
+          git push
