@@ -416,10 +416,29 @@ function realMul(m, inn, bat, bowl, intent, del, eff, ln) {
     const motW = (dfBowl && dfBowl.motivation != null ? dfBowl.motivation : 72) + (tmBowl && tmBowl.loyal && tmBowl.loyal.includes(bowl) ? 6 : 0);
     if (motB >= 85) mul([1.02, 1.02, .97, .99], null); else if (motB < 45) mul([.97, .97, 1.04, 1.02], null);
     if (motW >= 85) mul([.98, .98, 1.03, 1.01], null); else if (motW < 45) mul([1.03, 1.03, .96, .98], null);
-    if (tmBat && tmBat.staff && tmBat.staff.bat) mul([1.018, 1.02, .98, .99], null);
-    if (tmBowl && tmBowl.staff && tmBowl.staff.bowl) mul([.985, .985, 1.02, 1.01], null);
-    if (tmBowl && tmBowl.staff && tmBowl.staff.fld) mul([.982, .99, 1.028, 1.015], null); /* v454: Fielding Coach sharper catches & boundary saves */
-    if (tmBat && tmBat.staff && tmBat.staff.str && inn.B >= TB(m, inn) * .65) mul([1.015, 1.02, .985, .99], null); /* v454: Strength Coach late-innings stamina */
+    const sfxBat = (tmBat && tmBat.staffFx) || null, sfxBowl = (tmBowl && tmBowl.staffFx) || null;
+    if (tmBat && tmBat.staff && tmBat.staff.bat) {
+      const bm = (sfxBat && sfxBat.batScale) ? sfxBat.batScale : 1;
+      const ppBoost = (sfxBat && sfxBat.ppBat && !inn.so && inn.B < TB(m, inn) * 0.3) ? 1.012 : 1;
+      const wktProt = (sfxBat && sfxBat.wktProt) ? sfxBat.wktProt : 0.98;
+      mul([1 + 0.018 * bm * ppBoost, 1 + 0.020 * bm * ppBoost, wktProt, 0.99], null);
+    }
+    if (tmBowl && tmBowl.staff && tmBowl.staff.bowl) {
+      const wm = (sfxBowl && sfxBowl.bowlScale) ? sfxBowl.bowlScale : 1;
+      const specBoost = ((sfxBowl && sfxBowl.deathSpec && (inn.so || inn.B >= TB(m, inn) * 0.78) && (eff === "york" || eff === "slow"))
+        || (sfxBowl && sfxBowl.swingSpec && !sp && inn.B < TB(m, inn) * 0.32)
+        || (sfxBowl && sfxBowl.spinSpec && sp)) ? 1.015 : 1;
+      mul([1 - 0.015 * wm, 1 - 0.015 * wm, 1 + 0.020 * wm * specBoost, 1 + 0.010 * wm], null);
+    }
+    if (tmBowl && tmBowl.staff && tmBowl.staff.fld) {
+      const fm = (sfxBowl && sfxBowl.fldScale) ? sfxBowl.fldScale : 1;
+      const cBoost = (sfxBowl && sfxBowl.catchBonus) ? sfxBowl.catchBonus : 1;
+      mul([1 - 0.018 * fm, 1 - 0.010 * fm, 1 + 0.028 * fm * cBoost, 1 + 0.015 * fm], null); /* v454+: Profiled Fielding Coach */
+    }
+    if (tmBat && tmBat.staff && tmBat.staff.str && inn.B >= TB(m, inn) * .65) {
+      const sm = (sfxBat && sfxBat.strLateScale) ? sfxBat.strLateScale : 1;
+      mul([1 + 0.015 * sm, 1 + 0.020 * sm, 1 - 0.015 * sm, 0.99], null); /* v454+: Profiled Strength Coach late-innings stamina */
+    }
   }
   if (S && S.d === eff) mul([.87, .82, 1.2, 1.04], "SP");
   { const cf = condF(m, inn); if (!sp && (S && S.n || paceKind(bowl) === "swing") && cf.sw > .05 && (eff === "good" || eff === "york" || eff === "wide" || eff === "full")) mul([1 - .05 * cf.sw, 1 - .05 * cf.sw, 1 + .11 * cf.sw, 1 + .03 * cf.sw], cf.sw > .5 ? "SW" : null); // the new ball swings: gone after a few overs (longer under cloud)
@@ -2828,7 +2847,7 @@ function resolveBall(m, now) {
     } else {
       if (isBouncerBall) inn.bc = (inn.bc || 0) + 1;
       inn.fh = false;
-      inn.en = inn.en || {}; { const _strM = (DEV_FX.teams && DEV_FX.teams[inn.bowl] && DEV_FX.teams[inn.bowl].staff && DEV_FX.teams[inn.bowl].staff.str) ? .75 : 1; inn.en[bowl] = Math.max(.2, energy(inn, bowl) - (isSpin(bowl) ? .012 : .026) * _strM); }
+      inn.en = inn.en || {}; { const _tmW = DEV_FX.teams && DEV_FX.teams[inn.bowl]; const _strM = (_tmW && _tmW.staff && _tmW.staff.str) ? ((_tmW.staffFx && _tmW.staffFx.strDrainMul) || .75) : 1; inn.en[bowl] = Math.max(.2, energy(inn, bowl) - (isSpin(bowl) ? .012 : .026) * _strM); }
       inn.B++; W.b++; B.b++;
       const arrAxL = rawAxL + arrShift(m, bowl, m.ch.ay, bat);
       const hittingStumps = Math.abs(arrAxL) <= 0.13 && eff !== "bounce" && (m.ch.ay == null || m.ch.ay < 0.56);
@@ -2906,7 +2925,7 @@ function resolveBall(m, now) {
     if (o === "4" && rnd() < saveP(inn)) { o = "2"; fx = " What a save on the rope! Saved two."; }
     else if (o === "1" && rnd() < throwP(inn)) { o = "3"; fx = " Wild throw — two overthrows!"; }
     learn(m, bat, bowl, del, o === "w" || o === "d" ? 0 : +o, o === "w", null); wpRec(m, inn); ixRec(m, inn, intent, o === "w" || o === "d" ? 0 : +o, o === "w");
-    inn.en = inn.en || {}; { const _strM = (DEV_FX.teams && DEV_FX.teams[inn.bowl] && DEV_FX.teams[inn.bowl].staff && DEV_FX.teams[inn.bowl].staff.str) ? .75 : 1; inn.en[bowl] = Math.max(.2, energy(inn, bowl) - (isSpin(bowl) ? .012 : .026) * _strM); }
+    inn.en = inn.en || {}; { const _tmW = DEV_FX.teams && DEV_FX.teams[inn.bowl]; const _strM = (_tmW && _tmW.staff && _tmW.staff.str) ? ((_tmW.staffFx && _tmW.staffFx.strDrainMul) || .75) : 1; inn.en[bowl] = Math.max(.2, energy(inn, bowl) - (isSpin(bowl) ? .012 : .026) * _strM); }
     inn.B++; W.b++; B.b++;
     if (o === "w") {
       const how = preHow;
@@ -3887,7 +3906,18 @@ const _acApi = {
   fieldsAllowed: (m, inn) => fieldsAllowed(m, inn),
   eligible: (m, inn) => eligible(m, inn),
   isLHB: i => !!(P[i] && _REAL_LHB.has(P[i][0])),
+  playerName: i => (P[i] ? P[i][0] : ""),
+  playerRole: i => (P[i] ? P[i][1] : ""),
+  isOpener: i => !!(P[i] && OPEN && OPEN.has(P[i][0])),
+  style: i => (typeof STY === "function" ? STY(i) : null),
+  attr: i => (typeof ATT === "function" ? ATT(i) : null),
+  batShots: i => (typeof batShots === "function" ? batShots(i) : null),
   traits: i => traits(i),
+  special: i => special(i),
+  coachDirective: teamKey => {
+    try { return (_CoachesMod && _CoachesMod.coachDirective && teamKey) ? _CoachesMod.coachDirective(teamKey) : null; }
+    catch (e) { return null; }
+  },
   fieldOpenness: (inn, fldOv) => {
     try {
       const F = spotsToF(inn && inn.spots, fldOv || (inn && inn.fld) || "bal");

@@ -69,6 +69,8 @@ function playMatch(opts) {
   const noHuman = () => false;
   let guard = 0;
   let ballTick = 0;
+  const snaps = []; // v530 lessons: score before every ball, to split runs / wickets by phase
+  const phOf = inn => { const tb = Math.max(1, (m.ov || ov) * 6), f = inn.B / tb; return f < 0.3 ? "pp" : f >= 0.8 ? "death" : "mid"; };
   while (m.ph !== "done" && guard++ < 8000) {
     now = Math.max(now + 200, (m.dl || now) + 10);
     const inn = m.inn && m.inn[m.cur];
@@ -83,11 +85,29 @@ function playMatch(opts) {
         }
       }
     }
-    M.step(m, now, noHuman);
+    const trLen0 = m._acTrace ? m._acTrace.length : 0;
+    const innNow = m.inn && m.inn[m.cur];
+    if (innNow && m.ph === "inn") {
+      const ph = phOf(innNow);
+      if (o.recordPhases && m.need === "ball" && innNow.st != null) snaps.push({ k: m.cur, bat: innNow.bat, ph, R: innNow.R, W: innNow.W, B: innNow.B });
+      M.step(m, now, noHuman);
+      if (m._acTrace) for (let q = trLen0; q < m._acTrace.length; q++) if (!m._acTrace[q].ph) m._acTrace[q].ph = ph;
+    } else M.step(m, now, noHuman);
+  }
+  // per-phase totals for each batting side: { A: { pp:{r,b,w}, mid, death }, B: ... }
+  const phases = {};
+  if (o.recordPhases) {
+    const fin = (m.inn || []).map(inn => ({ R: inn.R, W: inn.W, B: inn.B }));
+    for (let q = 0; q < snaps.length; q++) {
+      const a = snaps[q], nx = (snaps[q + 1] && snaps[q + 1].k === a.k) ? snaps[q + 1] : fin[a.k];
+      if (!nx) continue;
+      const T = phases[a.bat] = phases[a.bat] || { pp: { r: 0, b: 0, w: 0 }, mid: { r: 0, b: 0, w: 0 }, death: { r: 0, b: 0, w: 0 } };
+      T[a.ph].r += Math.max(0, nx.R - a.R); T[a.ph].w += Math.max(0, nx.W - a.W); T[a.ph].b += Math.max(0, nx.B - a.B);
+    }
   }
   const rawW = m.res ? m.res.w : null;
   const win = rawW === "tie" ? "TIE" : rawW;
-  return { m, win, valSamples, teacherSamples, trace: m._acTrace || [] };
+  return { m, win, valSamples, teacherSamples, trace: m._acTrace || [], phases };
 }
 
 /* ---------- Safety Unit Test: Verify Zero Mutation of Live Match Objects ---------- */
@@ -383,7 +403,8 @@ function collectTeacherMatches(nMatches, oversPool) {
 }
 
 /* ---------- Stage 2: Diverse Self-Play (60% W vs W + 40% Sparring vs Rules) ---------- */
-function collectSelfPlay(W, nMatches, oversPool) {
+function collectSelfPlay(W, nMatches, oversPool, focus) {
+  const fw = (kind, ph) => (focus && focus[kind] && ph && focus[kind][ph]) || 1; // v530: train harder where it lost
   const selfVal = [], batPol = [], batZonePol = [], bowlPol = [], linePol = [], fldPol = [], fldZonePol = [];
   for (let i = 0; i < nMatches; i++) {
     const ov = oversPool[i % oversPool.length];
@@ -406,7 +427,7 @@ function collectSelfPlay(W, nMatches, oversPool) {
     }
     for (const tr of g.trace) {
       const won = g.win === tr.team;
-      const wt = won ? 1.30 : 0.72;
+      const wt = (won ? 1.30 : 0.72) * fw(tr.t === "bat" || tr.t === "batz" ? "bat" : "bowl", tr.ph);
       if (tr.t === "bat" && tr.probs && tr.x) {
         batPol.push({ x: tr.x, target: tr.probs, weight: wt });
       } else if (tr.t === "bowl" && tr.probs && tr.dels && tr.x) {
@@ -458,16 +479,19 @@ function collectSelfPlay(W, nMatches, oversPool) {
 /* ---------- Head-to-Head Swapped-Side Benchmark (Cand vs Cur or Rules) ---------- */
 function runHeadToHead(candW, baseW, pairs = 40, ov = 10, quiet = false) {
   let c = 0, o = 0, rc = 0, bc = 0, ro = 0, bo = 0, n = 0;
+  const z = () => ({ pp: { r: 0, b: 0, w: 0 }, mid: { r: 0, b: 0, w: 0 }, death: { r: 0, b: 0, w: 0 } });
+  const les = { candBat: z(), baseBat: z(), intents: { pp: {}, mid: {}, death: {} }, lossesBatFirst: 0, lossesChasing: 0 };
+  const addPh = (dst, src) => { if (!src) return; for (const ph of ["pp", "mid", "death"]) for (const k of ["r", "b", "w"]) dst[ph][k] += src[ph][k]; };
   for (let p = 0; p < pairs; p++) {
     const squads = randomSquads();
     const pitch = PITCHES[p % PITCHES.length];
     const g1 = playMatch({
-      squads, ov, pitch, acFast: true,
+      squads, ov, pitch, acFast: true, recordPhases: true, recordTrace: true,
       alphaCr: { A: candW, B: baseW },
       acOpts: { A: { temp: 0.008, lookahead: false }, B: { temp: 0.008, lookahead: false } }
     });
     const g2 = playMatch({
-      squads, ov, pitch, acFast: true,
+      squads, ov, pitch, acFast: true, recordPhases: true, recordTrace: true,
       alphaCr: { A: baseW, B: candW },
       acOpts: { A: { temp: 0.008, lookahead: false }, B: { temp: 0.008, lookahead: false } }
     });
@@ -480,12 +504,15 @@ function runHeadToHead(candW, baseW, pairs = 40, ov = 10, quiet = false) {
         if (inn.bat === ck) { rc += inn.R; bc += Math.max(1, inn.B); }
         else { ro += inn.R; bo += Math.max(1, inn.B); }
       }
+      addPh(les.candBat, g.phases[ck]); addPh(les.baseBat, g.phases[ok]);
+      for (const tr of g.trace) if (tr.t === "bat" && tr.team === ck && tr.pick && tr.ph) les.intents[tr.ph][tr.pick] = (les.intents[tr.ph][tr.pick] || 0) + 1;
+      if (g.win === ok) { if (g.m.inn[0] && g.m.inn[0].bat === ck) les.lossesBatFirst++; else les.lossesChasing++; }
     }
   }
   if (!quiet) {
     console.log(`H2H: Cand ${c} - ${o} Base (${n} matches, WR=${(100 * c / Math.max(1, c + o)).toFixed(1)}%)`);
   }
-  return { c, o, rc, bc, ro, bo, n };
+  return { c, o, rc, bc, ro, bo, n, les };
 }
 
 /* ---------- Rigorous Swapped-Side A/B Benchmark vs Rules ---------- */
@@ -547,7 +574,15 @@ function main() {
     let curW = null;
     try { curW = JSON.parse(fs.readFileSync(curFile, "utf8")); } catch (e) {}
     const cand = ensureV2(curW);
-    const sp = collectSelfPlay(cand, nMatches, oversPool);
+    // v530: read last runs' lessons; weak phases get heavier training weight and more practice matches
+    let focus = null, pool = oversPool;
+    try {
+      const L = JSON.parse(fs.readFileSync(process.env.AC_LESSONS || path.join(__dirname, "lessons.json"), "utf8"));
+      if (L && L.focus) { focus = L.focus; const d = (focus.bat && focus.bat.death > 1.15) || (focus.bowl && focus.bowl.death > 1.15); const pp = (focus.bat && focus.bat.pp > 1.15) || (focus.bowl && focus.bowl.pp > 1.15);
+        pool = d ? [5, 5, 10, 10, 20] : pp ? [10, 10, 20, 20, 5] : oversPool; // short games = more death overs; long games = more powerplay+middle
+        console.log("LESSONS focus " + JSON.stringify(focus) + " overs " + pool.join(",")); }
+    } catch (e) {}
+    const sp = collectSelfPlay(cand, nMatches, pool, focus);
     const sSub = sp.selfVal.filter((_, i) => i % 2 === 0);
     trainValueHead(cand, sSub, { epochs: 5, lr: 0.0020, batchSize: 256, quiet: true });
     trainPolicyHead(cand.PB, sp.batPol, { epochs: 5, lr: 0.0035, batchSize: 256, quiet: true });

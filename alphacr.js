@@ -645,6 +645,43 @@ function recordBall(api, m, inn, intent, del) {
   }
 }
 
+/* Cross-match persistent human scouting seed (capped at 1.8 pseudo-counts so live match adapts fast) */
+function seedOppMem(m, profile) {
+  if (!m || !profile || typeof profile !== "object") return false;
+  const mem = getOppMem(m);
+  const capVec = (arr, len, maxSum) => {
+    if (!Array.isArray(arr) || arr.length !== len) return null;
+    let s = 0;
+    for (let i = 0; i < len; i++) s += Math.max(0, Number(arr[i]) || 0);
+    if (s <= 0) return null;
+    const sc = Math.min(1, maxSum / s);
+    return arr.map(v => +(Math.max(0, Number(v) || 0) * sc).toFixed(3));
+  };
+  if (profile.bat && typeof profile.bat === "object") {
+    for (const [k, v] of Object.entries(profile.bat)) {
+      const cv = capVec(v, INTENTS.length, 1.8);
+      if (cv) mem.bat[k] = cv;
+    }
+  }
+  if (profile.bowl && typeof profile.bowl === "object") {
+    for (const [k, v] of Object.entries(profile.bowl)) {
+      const cv = capVec(v, ALL_DELS.length, 1.8);
+      if (cv) mem.bowl[k] = cv;
+    }
+  }
+  return true;
+}
+
+function exportOppMem(m) {
+  if (!m) return { bat: {}, bowl: {} };
+  const mem = OPP_MAP.get(m);
+  if (!mem) return { bat: {}, bowl: {} };
+  const bat = {}, bowl = {};
+  for (const [k, v] of Object.entries(mem.bat || {})) bat[k] = v.map(x => +Number(x || 0).toFixed(2));
+  for (const [k, v] of Object.entries(mem.bowl || {})) bowl[k] = v.map(x => +Number(x || 0).toFixed(2));
+  return { bat, bowl };
+}
+
 function predictBatterIntent(api, m, inn, W, x) {
   const prior = forwardPolicy(x, W && W.PB) || [0.15, 0.35, 0.32, 0.18];
   const mem = getOppMem(m);
@@ -797,6 +834,324 @@ function sampleWithTemp(items, scores, temp, rng) {
 }
 
 /* ---------- 1. Situational Batting Intent & Gap-Finding Zone Search ---------- */
+function getCoachDir(api, teamKey, opts) {
+  if (!api || !api.coachDirective || !teamKey) return null;
+  if (opts && opts.ignoreCoach) return null;
+  try { return api.coachDirective(teamKey) || null; } catch (e) { return null; }
+}
+
+/* Phase 5: Full 651-Player International T20I + IPL Signature Player DNA Engine
+   Tier 1: Universal T20I DNA Synthesizer (covers 100% of all 651 real + career + generated players)
+   Tier 2: Curated International T20I & IPL Signature Overlay (phase tempo, shot zones, matchup profile) */
+const T20I_PROFILES = {
+  // Iconic Anchors & Chase Masters
+  "Virat Kohli":          { batTag: "Anchor / Chase Master", eyeInNeed: 5, phase: { pp: 0.002, mid: 0.004, death: 0.011 }, zones: [0.09, 0.07, -0.02], bat: { def: 0.002, neu: 0.010, agg: 0.005, hard: -0.002 } },
+  "Kane Williamson":      { batTag: "Anchor / Chase Master", eyeInNeed: 6, phase: { pp: -0.002, mid: 0.005, death: 0.006 }, zones: [0.10, 0.05, -0.04], bat: { def: 0.004, neu: 0.011, agg: 0.002, hard: -0.006 } },
+  "KL Rahul":             { batTag: "Anchor / Chase Master", eyeInNeed: 5, phase: { pp: 0.001, mid: 0.003, death: 0.009 }, zones: [0.08, 0.06, 0.01], bat: { def: 0.002, neu: 0.009, agg: 0.004, hard: -0.003 } },
+  "Shubman Gill":         { batTag: "Classic Opener",        eyeInNeed: 5, phase: { pp: 0.004, mid: 0.005, death: 0.009 }, zones: [0.09, 0.06, -0.01], bat: { def: 0.001, neu: 0.009, agg: 0.006, hard: -0.002 } },
+  "Ruturaj Gaikwad":      { batTag: "Classic Opener",        eyeInNeed: 5, phase: { pp: 0.003, mid: 0.006, death: 0.008 }, zones: [0.09, 0.05, 0.00], bat: { def: 0.002, neu: 0.009, agg: 0.005, hard: -0.003 } },
+  "Sai Sudharsan":        { batTag: "Classic Opener",        eyeInNeed: 5, phase: { pp: 0.002, mid: 0.006, death: 0.007 }, zones: [0.08, 0.06, 0.01], bat: { def: 0.002, neu: 0.010, agg: 0.004, hard: -0.004 } },
+  "Steve Smith":          { batTag: "Anchor / Chase Master", eyeInNeed: 5, phase: { pp: -0.002, mid: 0.005, death: 0.006 }, zones: [0.02, 0.04, 0.08], bat: { def: 0.004, neu: 0.010, agg: 0.002, hard: -0.005 } },
+  "Jacques Kallis":       { batTag: "Anchor / Chase Master", bowlTag: "Stock Seam", eyeInNeed: 6, phase: { pp: -0.002, mid: 0.004, death: 0.006 }, zones: [0.10, 0.06, -0.04] },
+  "Sachin Tendulkar":     { batTag: "Classic Opener",        eyeInNeed: 5, phase: { pp: 0.005, mid: 0.005, death: 0.008 }, zones: [0.08, 0.09, -0.01] },
+  "Michael Hussey":       { batTag: "Classic Opener",        eyeInNeed: 5, phase: { pp: 0.002, mid: 0.006, death: 0.009 }, zones: [0.08, 0.06, 0.01] },
+  "Kumar Sangakkara":     { batTag: "Anchor / Chase Master", eyeInNeed: 5, phase: { pp: 0.003, mid: 0.005, death: 0.007 }, zones: [0.10, 0.05, -0.02] },
+  "Mahela Jayawardene":   { batTag: "Anchor / Chase Master", eyeInNeed: 5, phase: { pp: 0.002, mid: 0.006, death: 0.006 }, zones: [0.11, 0.04, -0.03] },
+  "Gautam Gambhir":       { batTag: "Classic Opener",        eyeInNeed: 4, phase: { pp: 0.005, mid: 0.005, death: 0.006 }, zones: [0.06, 0.05, 0.04] },
+  "Shikhar Dhawan":       { batTag: "Classic Opener",        eyeInNeed: 4, phase: { pp: 0.006, mid: 0.004, death: 0.007 }, zones: [0.09, 0.04, 0.02] },
+  "Faf du Plessis":       { batTag: "Classic Opener",        eyeInNeed: 4, phase: { pp: 0.006, mid: 0.005, death: 0.008 }, zones: [0.07, 0.06, 0.02] },
+  "Hashim Amla":          { batTag: "Classic Opener",        eyeInNeed: 5, phase: { pp: 0.003, mid: 0.005, death: 0.006 }, zones: [0.05, 0.06, 0.05] },
+  "Aiden Markram":        { batTag: "Anchor / Chase Master", bowlTag: "Matchup Off-Spin", eyeInNeed: 4, phase: { pp: 0.003, mid: 0.005, death: 0.008 }, zones: [0.08, 0.06, 0.00] },
+  "Shai Hope":            { batTag: "Anchor / Chase Master", eyeInNeed: 5, phase: { pp: 0.001, mid: 0.005, death: 0.007 }, zones: [0.08, 0.06, -0.01] },
+
+  // Powerplay Bashers & Explosive Openers
+  "Rohit Sharma":         { batTag: "PP Basher", eyeInNeed: 3, phase: { pp: 0.012, mid: 0.005, death: 0.009 }, zones: [0.02, 0.05, 0.09], bat: { def: -0.005, neu: 0.001, agg: 0.009, hard: 0.009 } },
+  "Travis Head":          { batTag: "PP Basher", eyeInNeed: 2, phase: { pp: 0.014, mid: 0.007, death: 0.008 }, zones: [0.08, 0.04, 0.05], bat: { def: -0.007, neu: -0.001, agg: 0.010, hard: 0.011 } },
+  "Chris Gayle":          { batTag: "PP Basher", eyeInNeed: 3, phase: { pp: 0.012, mid: 0.008, death: 0.010 }, zones: [0.01, 0.09, 0.08], bat: { def: -0.006, neu: -0.002, agg: 0.009, hard: 0.013 } },
+  "Jos Buttler":          { batTag: "PP Basher", eyeInNeed: 3, phase: { pp: 0.011, mid: 0.006, death: 0.011 }, zones: [0.06, 0.05, 0.06], bat: { def: -0.005, neu: 0.002, agg: 0.009, hard: 0.009 } },
+  "Yashasvi Jaiswal":     { batTag: "PP Basher", eyeInNeed: 2, phase: { pp: 0.013, mid: 0.006, death: 0.008 }, zones: [0.07, 0.04, 0.06], bat: { def: -0.006, neu: 0.000, agg: 0.010, hard: 0.010 } },
+  "Abhishek Sharma":      { batTag: "PP Basher", bowlTag: "Control / Dart Spin", eyeInNeed: 1, phase: { pp: 0.015, mid: 0.008, death: 0.008 }, zones: [0.04, 0.09, 0.05], spinCrusher: true },
+  "Phil Salt":            { batTag: "PP Basher", eyeInNeed: 2, phase: { pp: 0.014, mid: 0.006, death: 0.008 }, zones: [0.06, 0.05, 0.06] },
+  "David Warner":         { batTag: "PP Basher", eyeInNeed: 3, phase: { pp: 0.011, mid: 0.006, death: 0.009 }, zones: [0.08, 0.05, 0.04] },
+  "Virender Sehwag":      { batTag: "PP Basher", eyeInNeed: 1, phase: { pp: 0.015, mid: 0.008, death: 0.008 }, zones: [0.09, 0.06, 0.01] },
+  "Adam Gilchrist":       { batTag: "PP Basher", eyeInNeed: 2, phase: { pp: 0.013, mid: 0.006, death: 0.008 }, zones: [0.04, 0.06, 0.08] },
+  "Brendon McCullum":     { batTag: "PP Basher", eyeInNeed: 2, phase: { pp: 0.014, mid: 0.006, death: 0.008 }, zones: [0.05, 0.05, 0.07] },
+  "Sanath Jayasuriya":    { batTag: "PP Basher", bowlTag: "Control / Dart Spin", eyeInNeed: 2, phase: { pp: 0.014, mid: 0.005, death: 0.007 }, zones: [0.08, 0.04, 0.06] },
+  "Sunil Narine":         { batTag: "PP Basher", bowlTag: "Mystery Spin", eyeInNeed: 1, phase: { pp: 0.015, mid: 0.004, death: 0.005 }, zones: [0.02, 0.08, 0.07], bowl: { googly: 0.013, arm: 0.011, stock: 0.006 } },
+  "Quinton de Kock":      { batTag: "PP Basher", eyeInNeed: 3, phase: { pp: 0.011, mid: 0.005, death: 0.008 }, zones: [0.05, 0.04, 0.08] },
+  "Ishan Kishan":         { batTag: "PP Basher", eyeInNeed: 2, phase: { pp: 0.011, mid: 0.004, death: 0.008 }, zones: [0.06, 0.04, 0.07] },
+  "Matthew Hayden":       { batTag: "PP Basher", eyeInNeed: 3, phase: { pp: 0.011, mid: 0.006, death: 0.007 }, zones: [0.03, 0.09, 0.05] },
+  "Chris Lynn":           { batTag: "PP Basher", eyeInNeed: 2, phase: { pp: 0.013, mid: 0.006, death: 0.007 }, zones: [0.02, 0.08, 0.08] },
+  "Aaron Finch":          { batTag: "PP Basher", eyeInNeed: 3, phase: { pp: 0.010, mid: 0.005, death: 0.007 }, zones: [0.05, 0.05, 0.06] },
+  "Prabhsimran Singh":    { batTag: "PP Basher", eyeInNeed: 2, phase: { pp: 0.012, mid: 0.005, death: 0.007 }, zones: [0.05, 0.05, 0.06] },
+  "Vaibhav Suryavanshi":  { batTag: "PP Basher", eyeInNeed: 1, phase: { pp: 0.014, mid: 0.006, death: 0.007 }, zones: [0.04, 0.06, 0.07] },
+
+  // 360° Innovators
+  "Suryakumar Yadav":     { batTag: "360° Innovator", eyeInNeed: 2, phase: { pp: 0.008, mid: 0.011, death: 0.012 }, zones: [0.05, 0.02, 0.11], bat: { def: -0.005, neu: 0.002, agg: 0.011, hard: 0.009 } },
+  "AB de Villiers":       { batTag: "360° Innovator", eyeInNeed: 3, phase: { pp: 0.007, mid: 0.010, death: 0.015 }, zones: [0.07, 0.06, 0.08], bat: { def: -0.004, neu: 0.003, agg: 0.010, hard: 0.011 } },
+  "Glenn Maxwell":        { batTag: "360° Innovator", bowlTag: "Matchup Off-Spin", eyeInNeed: 1, phase: { pp: 0.008, mid: 0.011, death: 0.011 }, zones: [0.08, 0.03, 0.08], spinCrusher: true },
+  "Rishabh Pant":         { batTag: "360° Innovator", eyeInNeed: 3, phase: { pp: 0.006, mid: 0.009, death: 0.012 }, zones: [0.04, 0.05, 0.10] },
+  "Sanju Samson":         { batTag: "360° Innovator", eyeInNeed: 3, phase: { pp: 0.009, mid: 0.008, death: 0.009 }, zones: [0.07, 0.07, 0.04], spinCrusher: true },
+  "Kevin Pietersen":      { batTag: "360° Innovator", eyeInNeed: 3, phase: { pp: 0.007, mid: 0.009, death: 0.010 }, zones: [0.06, 0.07, 0.06] },
+  "Tillakaratne Dilshan": { batTag: "360° Innovator", eyeInNeed: 2, phase: { pp: 0.011, mid: 0.006, death: 0.007 }, zones: [0.06, 0.04, 0.08] },
+  "Dewald Brevis":        { batTag: "360° Innovator", eyeInNeed: 2, phase: { pp: 0.008, mid: 0.009, death: 0.010 }, zones: [0.05, 0.06, 0.07] },
+  "Harry Brook":          { batTag: "360° Innovator", eyeInNeed: 2, phase: { pp: 0.008, mid: 0.009, death: 0.011 }, zones: [0.08, 0.06, 0.04] },
+  "Josh Inglis":          { batTag: "360° Innovator", eyeInNeed: 2, phase: { pp: 0.009, mid: 0.008, death: 0.009 }, zones: [0.07, 0.04, 0.07] },
+
+  // Spin Destroyers & Middle-Overs Enforcers
+  "Heinrich Klaasen":     { batTag: "Spin Destroyer", eyeInNeed: 2, phase: { pp: 0.004, mid: 0.012, death: 0.013 }, zones: [0.02, 0.10, 0.08], spinCrusher: true, bat: { def: -0.006, neu: 0.000, agg: 0.010, hard: 0.011 } },
+  "Nicholas Pooran":      { batTag: "Spin Destroyer", eyeInNeed: 2, phase: { pp: 0.006, mid: 0.012, death: 0.013 }, zones: [0.03, 0.09, 0.08], spinCrusher: true },
+  "Shivam Dube":          { batTag: "Spin Destroyer", bowlTag: "Stock Seam", eyeInNeed: 2, phase: { pp: 0.002, mid: 0.012, death: 0.010 }, zones: [0.00, 0.11, 0.07], spinCrusher: true },
+  "Suresh Raina":         { batTag: "Spin Destroyer", eyeInNeed: 3, phase: { pp: 0.008, mid: 0.010, death: 0.009 }, zones: [0.04, 0.07, 0.08], spinCrusher: true },
+  "Shreyas Iyer":         { batTag: "Spin Destroyer", eyeInNeed: 4, phase: { pp: 0.003, mid: 0.009, death: 0.009 }, zones: [0.05, 0.09, 0.03], spinCrusher: true },
+  "Rajat Patidar":        { batTag: "Spin Destroyer", eyeInNeed: 3, phase: { pp: 0.005, mid: 0.011, death: 0.009 }, zones: [0.04, 0.10, 0.04], spinCrusher: true },
+  "Tilak Varma":          { batTag: "Spin Destroyer", eyeInNeed: 3, phase: { pp: 0.005, mid: 0.009, death: 0.010 }, zones: [0.05, 0.07, 0.06], spinCrusher: true },
+  "Riyan Parag":          { batTag: "Spin Destroyer", eyeInNeed: 3, phase: { pp: 0.004, mid: 0.009, death: 0.010 }, zones: [0.04, 0.08, 0.06], spinCrusher: true },
+
+  // Death Finishers
+  "MS Dhoni":             { batTag: "Death Finisher", eyeInNeed: 4, phase: { pp: -0.004, mid: -0.002, death: 0.016 }, zones: [0.04, 0.08, 0.08], bat: { def: 0.002, neu: 0.005, agg: 0.005, hard: 0.009 } },
+  "Rinku Singh":          { batTag: "Death Finisher", eyeInNeed: 3, phase: { pp: -0.002, mid: 0.003, death: 0.015 }, zones: [0.05, 0.07, 0.07], bat: { def: -0.002, neu: 0.004, agg: 0.008, hard: 0.010 } },
+  "Kieron Pollard":       { batTag: "Death Finisher", bowlTag: "Cutter / Slower-Ball", eyeInNeed: 3, phase: { pp: -0.002, mid: 0.004, death: 0.016 }, zones: [0.01, 0.10, 0.08] },
+  "David Miller":         { batTag: "Death Finisher", eyeInNeed: 3, phase: { pp: -0.002, mid: 0.004, death: 0.014 }, zones: [0.03, 0.08, 0.08] },
+  "Tim David":            { batTag: "Death Finisher", eyeInNeed: 2, phase: { pp: 0.000, mid: 0.005, death: 0.015 }, zones: [0.02, 0.10, 0.07] },
+  "Shimron Hetmyer":      { batTag: "Death Finisher", eyeInNeed: 2, phase: { pp: 0.000, mid: 0.005, death: 0.014 }, zones: [0.03, 0.07, 0.09] },
+  "Dinesh Karthik":       { batTag: "Death Finisher", eyeInNeed: 2, phase: { pp: 0.000, mid: 0.003, death: 0.014 }, zones: [0.08, 0.04, 0.06] },
+  "Tristan Stubbs":       { batTag: "Death Finisher", eyeInNeed: 2, phase: { pp: 0.002, mid: 0.006, death: 0.014 }, zones: [0.06, 0.07, 0.06] },
+  "Shashank Singh":       { batTag: "Death Finisher", eyeInNeed: 2, phase: { pp: 0.001, mid: 0.005, death: 0.013 }, zones: [0.05, 0.07, 0.06] },
+  "Dhruv Jurel":          { batTag: "Death Finisher", eyeInNeed: 3, phase: { pp: 0.000, mid: 0.004, death: 0.012 }, zones: [0.06, 0.06, 0.05] },
+
+  // Power Enforcers & Impact All-Rounders
+  "Hardik Pandya":        { batTag: "Power Enforcer", bowlTag: "Hit-the-Deck / Express", eyeInNeed: 3, phase: { pp: 0.002, mid: 0.006, death: 0.013 }, zones: [0.03, 0.09, 0.07], bowl: { bounce: 0.011, slow: 0.009, good: 0.006 } },
+  "Andre Russell":        { batTag: "Power Enforcer", bowlTag: "Hit-the-Deck / Express", eyeInNeed: 2, phase: { pp: 0.003, mid: 0.007, death: 0.015 }, zones: [0.02, 0.10, 0.08], bowl: { bounce: 0.010, york: 0.010, slow: 0.009 } },
+  "Shane Watson":         { batTag: "Power Enforcer", bowlTag: "Hit-the-Deck / Express", eyeInNeed: 3, phase: { pp: 0.010, mid: 0.006, death: 0.009 }, zones: [0.04, 0.08, 0.07] },
+  "Yuvraj Singh":         { batTag: "Power Enforcer", bowlTag: "Control / Dart Spin", eyeInNeed: 3, phase: { pp: 0.004, mid: 0.009, death: 0.012 }, zones: [0.02, 0.08, 0.09] },
+  "Yusuf Pathan":         { batTag: "Power Enforcer", eyeInNeed: 2, phase: { pp: 0.004, mid: 0.009, death: 0.012 }, zones: [0.01, 0.09, 0.09] },
+  "Ben Stokes":           { batTag: "Power Enforcer", bowlTag: "Hit-the-Deck / Express", eyeInNeed: 3, phase: { pp: 0.005, mid: 0.006, death: 0.011 }, zones: [0.05, 0.07, 0.06] },
+  "Marcus Stoinis":       { batTag: "Power Enforcer", bowlTag: "Cutter / Slower-Ball", eyeInNeed: 3, phase: { pp: 0.005, mid: 0.006, death: 0.012 }, zones: [0.03, 0.09, 0.07] },
+  "Mitchell Marsh":       { batTag: "Power Enforcer", bowlTag: "Hit-the-Deck / Express", eyeInNeed: 2, phase: { pp: 0.010, mid: 0.007, death: 0.009 }, zones: [0.04, 0.09, 0.06] },
+  "Cameron Green":        { batTag: "Power Enforcer", bowlTag: "Hit-the-Deck / Express", eyeInNeed: 3, phase: { pp: 0.007, mid: 0.007, death: 0.010 }, zones: [0.05, 0.09, 0.04] },
+  "Glenn Phillips":       { batTag: "Power Enforcer", eyeInNeed: 2, phase: { pp: 0.005, mid: 0.008, death: 0.012 }, zones: [0.05, 0.07, 0.07] },
+  "Andrew Symonds":       { batTag: "Power Enforcer", eyeInNeed: 2, phase: { pp: 0.005, mid: 0.008, death: 0.011 }, zones: [0.04, 0.09, 0.06] },
+  "Nitish Kumar Reddy":   { batTag: "Power Enforcer", bowlTag: "Stock Seam", eyeInNeed: 3, phase: { pp: 0.004, mid: 0.007, death: 0.010 }, zones: [0.05, 0.08, 0.05] },
+
+  // Elite Death Yorkers & Sling Pacers
+  "Jasprit Bumrah":       { batTag: "Tailender", bowlTag: "Death Yorker", bowl: { york: 0.015, slow: 0.010, bounce: 0.008, good: 0.007 } },
+  "Lasith Malinga":       { batTag: "Tailender", bowlTag: "Death Yorker", bowl: { york: 0.016, slow: 0.011, wide: 0.006 } },
+  "Matheesha Pathirana":  { batTag: "Tailender", bowlTag: "Death Yorker", bowl: { york: 0.015, slow: 0.010, wide: 0.007 } },
+  "Arshdeep Singh":       { batTag: "Tailender", bowlTag: "Death Yorker", bowl: { york: 0.013, good: 0.009, wide: 0.008 } },
+  "T Natarajan":          { batTag: "Tailender", bowlTag: "Death Yorker", bowl: { york: 0.015, wide: 0.008, slow: 0.007 } },
+
+  // Elite New-Ball Swing & Seam Pacers
+  "Trent Boult":          { batTag: "Tailender", bowlTag: "New-Ball Swing", bowl: { good: 0.013, york: 0.008, wide: 0.006 } },
+  "Mitchell Starc":       { batTag: "Tailender", bowlTag: "New-Ball Swing", bowl: { good: 0.011, york: 0.012, bounce: 0.008 } },
+  "Mohammed Siraj":       { batTag: "Tailender", bowlTag: "New-Ball Swing", bowl: { good: 0.012, bounce: 0.008, york: 0.006 } },
+  "Deepak Chahar":        { batTag: "Handy Lower-Order", bowlTag: "New-Ball Swing", bowl: { good: 0.013, slow: 0.008, wide: 0.006 } },
+  "Bhuvneshwar Kumar":    { batTag: "Tailender", bowlTag: "New-Ball Swing", bowl: { good: 0.013, york: 0.010, slow: 0.008 } },
+  "Mohammed Shami":       { batTag: "Tailender", bowlTag: "New-Ball Swing", bowl: { good: 0.014, bounce: 0.008, york: 0.007 } },
+  "Dale Steyn":           { batTag: "Tailender", bowlTag: "New-Ball Swing", bowl: { good: 0.014, bounce: 0.010, york: 0.009 } },
+  "Josh Hazlewood":       { batTag: "Tailender", bowlTag: "New-Ball Swing", bowl: { good: 0.014, bounce: 0.009, wide: 0.007 } },
+  "Glenn McGrath":        { batTag: "Tailender", bowlTag: "New-Ball Swing", bowl: { good: 0.015, wide: 0.009, bounce: 0.006 } },
+  "Zaheer Khan":          { batTag: "Tailender", bowlTag: "New-Ball Swing", bowl: { good: 0.012, slow: 0.010, york: 0.008 } },
+  "Shaun Pollock":        { batTag: "Handy Lower-Order", bowlTag: "New-Ball Swing", bowl: { good: 0.014, slow: 0.008 } },
+  "Marco Jansen":         { batTag: "Handy Lower-Order", bowlTag: "New-Ball Swing", bowl: { good: 0.012, bounce: 0.011 } },
+  "Khaleel Ahmed":        { batTag: "Tailender", bowlTag: "New-Ball Swing", bowl: { good: 0.011, slow: 0.008 } },
+
+  // Hit-the-Deck / Express & Cutter Specialists
+  "Pat Cummins":          { batTag: "Handy Lower-Order", bowlTag: "Hit-the-Deck / Express", bowl: { good: 0.011, bounce: 0.011, slow: 0.009 } },
+  "Kagiso Rabada":        { batTag: "Tailender", bowlTag: "Hit-the-Deck / Express", bowl: { bounce: 0.011, good: 0.010, york: 0.009 } },
+  "Jofra Archer":         { batTag: "Handy Lower-Order", bowlTag: "Hit-the-Deck / Express", bowl: { bounce: 0.013, york: 0.011, good: 0.008 } },
+  "Mark Wood":            { batTag: "Tailender", bowlTag: "Hit-the-Deck / Express", bowl: { bounce: 0.014, good: 0.010, york: 0.007 } },
+  "Lockie Ferguson":      { batTag: "Tailender", bowlTag: "Hit-the-Deck / Express", bowl: { bounce: 0.012, slow: 0.009, york: 0.008 } },
+  "Mayank Yadav":         { batTag: "Tailender", bowlTag: "Hit-the-Deck / Express", bowl: { bounce: 0.014, good: 0.010 } },
+  "Brett Lee":            { batTag: "Handy Lower-Order", bowlTag: "Hit-the-Deck / Express", bowl: { bounce: 0.012, good: 0.010, york: 0.010 } },
+  "Mitchell Johnson":     { batTag: "Handy Lower-Order", bowlTag: "Hit-the-Deck / Express", bowl: { bounce: 0.014, good: 0.009, york: 0.008 } },
+  "Dwayne Bravo":         { batTag: "Handy Lower-Order", bowlTag: "Cutter / Slower-Ball", bowl: { slow: 0.016, wide: 0.010, york: 0.008 } },
+  "Mustafizur Rahman":    { batTag: "Tailender", bowlTag: "Cutter / Slower-Ball", bowl: { slow: 0.016, wide: 0.009, york: 0.007 } },
+  "Harshal Patel":        { batTag: "Handy Lower-Order", bowlTag: "Cutter / Slower-Ball", bowl: { slow: 0.015, wide: 0.009, york: 0.007 } },
+
+  // Mystery, Wrist & Control Spinners
+  "Rashid Khan":          { batTag: "Handy Lower-Order", bowlTag: "Mystery Spin", bowl: { googly: 0.015, arm: 0.010, stock: 0.007 } },
+  "Varun Chakravarthy":   { batTag: "Tailender", bowlTag: "Mystery Spin", bowl: { googly: 0.015, arm: 0.010, flight: 0.006 } },
+  "Muttiah Muralitharan": { batTag: "Tailender", bowlTag: "Mystery Spin", bowl: { googly: 0.015, flight: 0.011, arm: 0.008 } },
+  "Noor Ahmad":           { batTag: "Tailender", bowlTag: "Mystery Spin", bowl: { googly: 0.014, arm: 0.009 } },
+  "Yuzvendra Chahal":     { batTag: "Tailender", bowlTag: "Attacking Wrist Spin", bowl: { flight: 0.014, googly: 0.010, stock: 0.006 } },
+  "Kuldeep Yadav":        { batTag: "Tailender", bowlTag: "Attacking Wrist Spin", bowl: { googly: 0.013, flight: 0.012, arm: 0.007 } },
+  "Shane Warne":          { batTag: "Handy Lower-Order", bowlTag: "Attacking Wrist Spin", bowl: { flight: 0.015, googly: 0.010, stock: 0.008 } },
+  "Wanindu Hasaranga":    { batTag: "Handy Lower-Order", bowlTag: "Attacking Wrist Spin", bowl: { googly: 0.014, flight: 0.010 } },
+  "Imran Tahir":          { batTag: "Tailender", bowlTag: "Attacking Wrist Spin", bowl: { googly: 0.014, flight: 0.010 } },
+  "Ravi Bishnoi":         { batTag: "Tailender", bowlTag: "Attacking Wrist Spin", bowl: { googly: 0.014, arm: 0.010 } },
+  "Adil Rashid":          { batTag: "Handy Lower-Order", bowlTag: "Attacking Wrist Spin", bowl: { googly: 0.013, flight: 0.012 } },
+  "Axar Patel":           { batTag: "Spin Destroyer", bowlTag: "Control / Dart Spin", bowl: { arm: 0.014, stock: 0.010, flight: 0.005 }, spinCrusher: true },
+  "Ravindra Jadeja":      { batTag: "Death Finisher", bowlTag: "Control / Dart Spin", bowl: { arm: 0.014, stock: 0.010, flight: 0.005 }, phase: { pp: 0.000, mid: 0.004, death: 0.011 } },
+  "Washington Sundar":    { batTag: "Handy Lower-Order", bowlTag: "Matchup Off-Spin", bowl: { arm: 0.012, stock: 0.010 } },
+  "Mitchell Santner":     { batTag: "Handy Lower-Order", bowlTag: "Control / Dart Spin", bowl: { arm: 0.013, flight: 0.009, stock: 0.009 } },
+  "Krunal Pandya":        { batTag: "Handy Lower-Order", bowlTag: "Control / Dart Spin", bowl: { arm: 0.013, stock: 0.009 } },
+  "Daniel Vettori":       { batTag: "Handy Lower-Order", bowlTag: "Control / Dart Spin", bowl: { arm: 0.013, flight: 0.010, stock: 0.009 } },
+  "Shakib Al Hasan":      { batTag: "Balanced / Floater", bowlTag: "Control / Dart Spin", bowl: { arm: 0.013, flight: 0.009, stock: 0.009 } },
+  "R Ashwin":             { batTag: "Handy Lower-Order", bowlTag: "Matchup Off-Spin", bowl: { arm: 0.012, flight: 0.010, googly: 0.009 } },
+  "Harbhajan Singh":      { batTag: "Handy Lower-Order", bowlTag: "Matchup Off-Spin", bowl: { arm: 0.011, flight: 0.010, stock: 0.008 } },
+  "Anil Kumble":          { batTag: "Tailender", bowlTag: "Attacking Wrist Spin", bowl: { arm: 0.013, googly: 0.010, stock: 0.009 } }
+};
+
+function getPlayerDNA(api, idx) {
+  if (!api || idx == null) {
+    return {
+      batTag: "Balanced / Floater", bowlTag: "Stock Seam",
+      bat: { def: 0, neu: 0, agg: 0, hard: 0 }, bowl: {},
+      phase: { pp: 0, mid: 0, death: 0 }, zones: [0, 0, 0],
+      eyeInNeed: 4, composure: 75, spinCrusher: false,
+      lh: false, bowlLh: false, strength: "", weakness: "", t20iTier: "synthesized"
+    };
+  }
+  const name = api.playerName ? api.playerName(idx) : "";
+  const batSk = api.batSkill ? api.batSkill(idx) : 70;
+  const bowlSk = api.bowlSkill ? api.bowlSkill(idx) : 50;
+  const sub = api.getSubStats ? api.getSubStats(idx) : { bat: { tim: batSk, pow: batSk, spn: batSk, fin: batSk }, bowl: { mov: bowlSk, ctl: bowlSk, var: bowlSk, clu: bowlSk } };
+  const tr = api.traits ? (api.traits(idx) || []) : [];
+  const sp = api.special ? api.special(idx) : null;
+  const st = api.style ? (api.style(idx) || {}) : {};
+  const at = api.attr ? (api.attr(idx) || {}) : {};
+  const shots = api.batShots ? (api.batShots(idx) || {}) : {};
+  const ars = api.arsenal ? (api.arsenal(idx) || []) : [];
+  const bp = api.bowlPhase ? api.bowlPhase(idx) : "MID";
+  const isOpen = api.isOpener ? !!api.isOpener(idx) : false;
+  const isSpinBowler = api.isSpin ? !!api.isSpin(idx) : !!st.spin;
+  const lh = st.lh != null ? !!st.lh : (api.isLHB ? !!api.isLHB(idx) : false);
+  const bowlLh = !!st.bowlLh;
+  const b = sub.bat || {}, w = sub.bowl || {};
+  const tim = b.tim || batSk, pow = b.pow || batSk, spn = b.spn || batSk, fin = b.fin || batSk;
+  const mov = w.mov || bowlSk, ctl = w.ctl || bowlSk, vr = w.var || bowlSk, clu = w.clu || bowlSk;
+
+  // --- 1. Skill-Gated T20I Batting Archetype ---
+  let batTag = "Balanced / Floater";
+  const bat = { def: 0, neu: 0, agg: 0, hard: 0 };
+  let phase = { pp: 0.002, mid: 0.003, death: 0.005 };
+  let zones = [0.02, 0.02, 0.02];
+  let eyeInNeed = 4;
+  let spinCrusher = batSk >= 68 && (spn >= 85 || (tr[0] === "spin" && spn >= 78));
+
+  if (batSk < 52) {
+    batTag = "Tailender";
+    bat.def = 0.010; bat.neu = 0.008; bat.agg = -0.008; bat.hard = -0.012;
+    phase = { pp: -0.006, mid: -0.006, death: 0.004 };
+    zones = [0.03, 0.02, -0.01];
+    eyeInNeed = 6;
+    spinCrusher = false;
+  } else if (batSk < 68) {
+    batTag = "Handy Lower-Order";
+    bat.def = 0.002; bat.neu = 0.006; bat.agg = 0.002; bat.hard = -0.004;
+    phase = { pp: -0.002, mid: 0.001, death: 0.007 };
+    zones = [0.02, 0.04, 0.03];
+    eyeInNeed = 4;
+  } else if (st.sig === "scoop" || st.sig === "rsweep" || st.up || (shots.ramp && at.flex && (pow >= 84 || tr[0] === "wide"))) {
+    batTag = "360° Innovator";
+    bat.agg = 0.009; bat.hard = 0.008; bat.neu = 0.002; bat.def = -0.005;
+    phase = { pp: 0.007, mid: 0.009, death: 0.012 };
+    zones = [0.06, 0.03, 0.09];
+    eyeInNeed = 2;
+  } else if (st.sig === "heli" || (!isOpen && tr[0] === "york" && fin >= 84) || (!isOpen && fin >= 87 && fin >= tim + 3)) {
+    batTag = "Death Finisher";
+    bat.neu = 0.004; bat.agg = 0.007; bat.hard = 0.010; bat.def = -0.003;
+    phase = { pp: -0.002, mid: 0.003, death: 0.015 };
+    zones = [0.03, 0.08, 0.07];
+    eyeInNeed = 3;
+  } else if (isOpen && ((at.pw || 65) >= 74 || pow >= 87 || st.sig === "slog" || tr[0] === "pow" || tr[0] === "short")) {
+    batTag = "PP Basher";
+    bat.agg = 0.010; bat.hard = 0.010; bat.def = -0.006;
+    phase = { pp: 0.013, mid: 0.006, death: 0.008 };
+    zones = [0.05, 0.06, 0.06];
+    eyeInNeed = 2;
+  } else if (isOpen) {
+    batTag = "Classic Opener";
+    bat.neu = 0.008; bat.agg = 0.005; bat.def = 0.002; bat.hard = -0.002;
+    phase = { pp: 0.005, mid: 0.005, death: 0.008 };
+    zones = [0.08, 0.06, 0.01];
+    eyeInNeed = 5;
+  } else if ((tr[0] === "spin" && spn >= 80) || (spn >= 88 && pow >= 84)) {
+    batTag = "Spin Destroyer";
+    bat.agg = 0.009; bat.hard = 0.008; bat.def = -0.004;
+    phase = { pp: 0.004, mid: 0.011, death: 0.010 };
+    zones = [0.02, 0.10, 0.07];
+    eyeInNeed = 2;
+    spinCrusher = true;
+  } else if ((tim >= 83 && (tim >= pow + 2 || (at.rt || 65) >= 70)) || st.sig === "class") {
+    batTag = "Anchor / Chase Master";
+    bat.neu = 0.010; bat.def = 0.003; bat.agg = 0.003; bat.hard = -0.004;
+    phase = { pp: 0.001, mid: 0.005, death: 0.008 };
+    zones = [0.09, 0.06, -0.02];
+    eyeInNeed = 5;
+  } else if (pow >= 84 || (at.pw || 65) >= 75 || tr[0] === "pow" || st.sig === "slog") {
+    batTag = "Power Enforcer";
+    bat.agg = 0.008; bat.hard = 0.010; bat.def = -0.005;
+    phase = { pp: 0.005, mid: 0.007, death: 0.012 };
+    zones = [0.03, 0.08, 0.07];
+    eyeInNeed = 2;
+  }
+
+  // --- 2. Strictly Split Pace vs. Spin Bowling Archetype ---
+  let bowlTag = "Non-Bowler";
+  const bowl = {};
+  if (bowlSk >= 48) {
+    if (isSpinBowler) {
+      if (st.act === "mystery" || (sp && sp.d === "googly") || (ars.includes("G") && vr >= 82)) {
+        bowlTag = "Mystery Spin";
+        bowl.googly = 0.013; bowl.arm = 0.009; bowl.flight = 0.006;
+      } else if ((sp && sp.d === "flight") || (ars.includes("F") && !bowlLh && vr >= 80)) {
+        bowlTag = "Attacking Wrist Spin";
+        bowl.flight = 0.012; bowl.googly = 0.010; bowl.stock = 0.005;
+      } else if ((sp && sp.d === "arm") || (bowlLh && !ars.includes("G")) || ((at.ct || 65) >= 74 && ctl >= 80)) {
+        bowlTag = "Control / Dart Spin";
+        bowl.arm = 0.012; bowl.stock = 0.009; bowl.flight = 0.004;
+      } else if (vr >= 76 || ctl >= 76) {
+        bowlTag = "Matchup Off-Spin";
+        bowl.arm = 0.010; bowl.flight = 0.008; bowl.stock = 0.007;
+      } else {
+        bowlTag = "Stock Spin";
+        bowl.stock = 0.007; bowl.arm = 0.006;
+      }
+    } else {
+      if (st.act === "sling" || (bp === "DEATH" && ((sp && sp.d === "york") || (at.dt || 60) >= 75 || clu >= 86))) {
+        bowlTag = "Death Yorker";
+        bowl.york = 0.014; bowl.slow = 0.009; bowl.wide = 0.006;
+      } else if (bp === "PP" || (sp && sp.n) || (mov >= 86 && (at.dt || 60) < 74)) {
+        bowlTag = "New-Ball Swing";
+        bowl.good = 0.012; bowl.york = 0.007; bowl.wide = 0.005;
+      } else if ((sp && sp.d === "slow") || (ars.includes("C") && vr >= 82 && mov < 84)) {
+        bowlTag = "Cutter / Slower-Ball";
+        bowl.slow = 0.014; bowl.wide = 0.008; bowl.york = 0.006;
+      } else if ((sp && sp.d === "bounce") || mov >= 80 || bp === "DEATH") {
+        bowlTag = "Hit-the-Deck / Express";
+        bowl.bounce = 0.011; bowl.good = 0.009; bowl.slow = 0.007;
+      } else {
+        bowlTag = "Stock Seam";
+        bowl.good = 0.008; bowl.slow = 0.005;
+      }
+    }
+  }
+
+  // --- 3. Apply Curated International T20I Overlay if available ---
+  const ov = name && T20I_PROFILES[name];
+  let t20iTier = "synthesized";
+  if (ov) {
+    t20iTier = "curated";
+    if (ov.batTag && (batSk >= 46 || ov.batTag === "Tailender")) batTag = ov.batTag;
+    if (ov.bowlTag && bowlSk >= 48 && ((isSpinBowler && /Spin/.test(ov.bowlTag)) || (!isSpinBowler && !/Spin/.test(ov.bowlTag)))) bowlTag = ov.bowlTag;
+    if (ov.eyeInNeed != null) eyeInNeed = ov.eyeInNeed;
+    if (ov.spinCrusher != null) spinCrusher = ov.spinCrusher;
+    if (ov.phase) phase = ov.phase;
+    if (ov.zones) zones = ov.zones;
+    if (ov.bat) Object.assign(bat, ov.bat);
+    if (ov.bowl) Object.assign(bowl, ov.bowl);
+  }
+
+  const composure = Math.round(ctl * 0.55 + clu * 0.45);
+  return {
+    batTag, bowlTag, bat, bowl, phase, zones,
+    eyeInNeed, composure, spinCrusher, lh, bowlLh,
+    strength: tr[0] || "", weakness: tr[1] || "", t20iTier
+  };
+}
+
 function pickIntent(api, m, inn, W, opts) {
   const o = opts || {};
   const rng = o.rng || Math.random;
@@ -813,10 +1168,24 @@ function pickIntent(api, m, inn, W, opts) {
   const qVals = new Array(INTENTS.length);
   const priorW = o.priorWeight != null ? o.priorWeight : 0.009;
   const tacW = o.tacWeight != null ? o.tacWeight : 0.007;
+  const cDir = getCoachDir(api, inn.bat, o);
+  const pDNA = getPlayerDNA(api, inn.st);
+  const stRec = (inn.bt && inn.bt[inn.st]) ? inn.bt[inn.st] : { r: 0, b: 0 };
+  const isBowSpin = api.isSpin(inn.bow);
+  const totalB = Math.max(6, api.TB(m, inn));
+  const remB = Math.max(1, totalB - inn.B);
+  const rrrNow = api.chase(m) ? Math.max(0, ((m.tgt || 0) - inn.R) * 6 / remB) : 8.0;
+  const needsEyeIn = (stRec.b < pDNA.eyeInNeed) && rrrNow < 10.5 && remB > 12;
+
+  // Tailender strike-farming check on ball 6 of an over (ballIdx === 5)
+  const isOverEnd = (inn.B % 6) === 5 && remB >= 2;
+  const stSk = api.batSkill(inn.st);
+  const nsSk = inn.ns != null ? api.batSkill(inn.ns) : stSk;
+  const farmStrike = isOverEnd && stSk >= 74 && (stSk - nsSk) >= 16;
 
   for (let i = 0; i < INTENTS.length; i++) {
     const intent = INTENTS[i];
-    let ev = 0;
+    let ev = 0, pSingle = 0;
     for (let j = 0; j < dels.length; j++) {
       const del = dels[j];
       const wDel = bowlPred[del] || 0;
@@ -824,10 +1193,50 @@ function pickIntent(api, m, inn, W, opts) {
       const ln = del === "wide" ? "off" : (linePrior[1] > linePrior[0] ? "st" : "off");
       const p = shadowProbs(api, m, inn, inn.st, inn.bow, intent, del, null, null, null, ln);
       ev += wDel * evalPostBallV(api, m, inn, W, p, { tank });
+      pSingle += wDel * ((p[1] || 0) + (p[3] || 0));
     }
+    const cNudge = (cDir && cDir.bat && cDir.bat[intent]) ? clamp(cDir.bat[intent] * 0.45, -0.018, 0.018) : 0;
+    let dnaNudge = (pDNA.bat && pDNA.bat[intent]) ? pDNA.bat[intent] : 0;
+    const phNow = (!inn.so && inn.B < totalB * 0.3) ? "pp" : ((inn.so || inn.B >= totalB * 0.78) ? "death" : "mid");
+    const phBias = (pDNA.phase && pDNA.phase[phNow]) || 0;
+    if (intent === "agg" || intent === "hard") dnaNudge += phBias * 0.65;
+    else if (intent === "def" || intent === "neu") dnaNudge -= phBias * 0.35;
+    if (isBowSpin && pDNA.spinCrusher && (intent === "agg" || intent === "hard")) dnaNudge += 0.008;
+    if (needsEyeIn) {
+      if (intent === "neu") dnaNudge += 0.007;
+      else if (intent === "hard") dnaNudge -= 0.009;
+    }
+    dnaNudge = clamp(dnaNudge, -0.016, 0.016);
+    const strikeBonus = farmStrike ? clamp(pSingle * 0.022, 0, 0.014) : 0;
     qVals[i] = ev
       + priorW * Math.log(Math.max(0.02, batPrior[i]))
-      + tacW * Math.log(Math.max(0.015, t20.batIntent[i]));
+      + tacW * Math.log(Math.max(0.015, t20.batIntent[i]))
+      + cNudge
+      + dnaNudge
+      + strikeBonus;
+  }
+
+  // Phase 3: 2-ball batting lookahead on top 2 intents (hard & legend)
+  const lookahead = o.lookahead != null ? o.lookahead : diffCfg(m).lookahead;
+  if (lookahead && remB >= 2 && ((inn.B % 6) < 5)) {
+    const top2 = INTENTS.map((_, i) => i).sort((a, b) => qVals[b] - qVals[a]).slice(0, 2);
+    for (let t = 0; t < top2.length; t++) {
+      const i1 = top2[t];
+      let best2 = -1e9;
+      for (let i2 = 0; i2 < INTENTS.length; i2++) {
+        let ev2 = 0;
+        for (let j = 0; j < dels.length; j++) {
+          const del = dels[j];
+          const wDel = bowlPred[del] || 0;
+          if (wDel < 0.05) continue;
+          const ln = del === "wide" ? "off" : (linePrior[1] > linePrior[0] ? "st" : "off");
+          const p2 = shadowProbs(api, m, inn, inn.st, inn.bow, INTENTS[i2], del, null, null, null, ln);
+          ev2 += wDel * evalPostBallV(api, m, inn, W, p2, { B: inn.B + 1, tank });
+        }
+        if (ev2 > best2) best2 = ev2;
+      }
+      if (best2 > -1e8) qVals[i1] = qVals[i1] * 0.78 + best2 * 0.22;
+    }
   }
 
   const temp = o.temp != null ? o.temp : diffCfg(m).temp;
@@ -848,10 +1257,12 @@ function pickBatZone(api, m, inn, W, ballLine, opts) {
     : ballLine === "leg"
       ? [-0.34, 0.08, 0.28]
       : [0.04, 0.12, 0.06];
+  const pDNA = inn.st != null ? getPlayerDNA(api, inn.st) : null;
+  const dz = (pDNA && Array.isArray(pDNA.zones)) ? pDNA.zones : [0, 0, 0];
   const scores = [
-    Math.log(Math.max(0.05, prior[0])) * 0.38 + Math.log(Math.max(0.05, t20.batZone[0])) * 0.22 + offOpen * 0.55 + lineBonus[0],
-    Math.log(Math.max(0.05, prior[1])) * 0.38 + Math.log(Math.max(0.05, t20.batZone[1])) * 0.22 + strOpen * 0.55 + lineBonus[1],
-    Math.log(Math.max(0.05, prior[2])) * 0.38 + Math.log(Math.max(0.05, t20.batZone[2])) * 0.22 + legOpen * 0.55 + lineBonus[2]
+    Math.log(Math.max(0.05, prior[0])) * 0.38 + Math.log(Math.max(0.05, t20.batZone[0])) * 0.22 + offOpen * 0.55 + lineBonus[0] + clamp(dz[0] || 0, -0.14, 0.14),
+    Math.log(Math.max(0.05, prior[1])) * 0.38 + Math.log(Math.max(0.05, t20.batZone[1])) * 0.22 + strOpen * 0.55 + lineBonus[1] + clamp(dz[1] || 0, -0.14, 0.14),
+    Math.log(Math.max(0.05, prior[2])) * 0.38 + Math.log(Math.max(0.05, t20.batZone[2])) * 0.22 + legOpen * 0.55 + lineBonus[2] + clamp(dz[2] || 0, -0.14, 0.14)
   ];
   const res = sampleWithTemp(BAT_ZONES, scores, o.temp != null ? o.temp : 0.20, rng);
   return { pick: res.pick, probs: res.probs, x };
@@ -874,7 +1285,14 @@ function pickDelivery(api, m, inn, W, opts) {
   const lookahead = o.lookahead != null ? o.lookahead : diffCfg(m).lookahead;
   const priorW = o.priorWeight != null ? o.priorWeight : 0.009;
   const tacW = o.tacWeight != null ? o.tacWeight : 0.008;
+  const cDir = getCoachDir(api, inn.bowl, o);
+  const bDNA = getPlayerDNA(api, bowl);
+  const stDNA = getPlayerDNA(api, inn.st);
+  const stWeak = stDNA.weakness || "";
+  const isBowlSpin = api.isSpin ? api.isSpin(bowl) : false;
   const hist0 = (inn.dh && inn.dh[bowl]) || [];
+  const lastDel = hist0.length ? hist0[hist0.length - 1] : null;
+  const lastHitHard = (inn.lastR != null && inn.lastR >= 4) && bDNA.composure >= 78;
 
   const scores1 = new Array(dels.length);
   const bestLineForDel = new Array(dels.length);
@@ -899,11 +1317,25 @@ function pickDelivery(api, m, inn, W, opts) {
       }
       const prLn = linePriorFull[LINE_IDX[ln]] || 0.3;
       const tLn = t20.bowlLine[LINE_IDX[ln]] || 0.3;
+      const cNudge = (cDir && cDir.bowl && cDir.bowl[del]) ? clamp(cDir.bowl[del] * 0.45, -0.018, 0.018) : 0;
+      let hunt = 0;
+      if (stWeak === "shortW" && del === "bounce") hunt += 0.009;
+      else if (stWeak === "yorkW" && del === "york") hunt += 0.009;
+      else if (stWeak === "slowW" && del === "slow") hunt += 0.009;
+      else if (stWeak === "wideW" && del === "wide") hunt += 0.008;
+      else if (stWeak === "spinW" && isBowlSpin && (del === "googly" || del === "flight")) hunt += 0.007;
+      else if (stWeak === "paceW" && !isBowlSpin && (del === "good" || del === "bounce")) hunt += 0.007;
+      if (!isBowlSpin && bDNA.bowlLh && !stDNA.lh && del === "good" && inn.B < api.TB(m, inn) * 0.3) hunt += 0.005;
+      const dnaBowl = clamp(((bDNA.bowl && bDNA.bowl[del]) || 0) + hunt, -0.016, 0.016);
+      const selfCorr = (lastHitHard && lastDel === del) ? -0.014 : 0;
       const sc = -evBat
         + priorW * Math.log(Math.max(0.02, prDel))
         + (priorW * 0.65) * Math.log(Math.max(0.02, prLn))
         + tacW * Math.log(Math.max(0.02, tDel))
-        + (tacW * 0.80) * Math.log(Math.max(0.02, tLn));
+        + (tacW * 0.80) * Math.log(Math.max(0.02, tLn))
+        + cNudge
+        + dnaBowl
+        + selfCorr;
       const lIdx = LINE_IDX[ln];
       lineAgg[lIdx] += sc;
       lineCnt[lIdx] += 1;
@@ -978,6 +1410,7 @@ function pickFieldFull(api, m, inn, W, opts) {
   const tank = bowlTankMetrics(api, m, inn);
   const priorW = o.priorWeight != null ? o.priorWeight : 0.012;
   const tacW = o.tacWeight != null ? o.tacWeight : 0.010;
+  const cDir = getCoachDir(api, inn.bowl, o);
 
   const topDels = dels.slice().sort((a, b) => (bowlPred[b] || 0) - (bowlPred[a] || 0)).slice(0, 2);
   let wSum = 0;
@@ -1006,10 +1439,12 @@ function pickFieldFull(api, m, inn, W, opts) {
     const pr = fldPrior[FLD_IDX[fld]] || 0.25;
     const tPr = t20.fldMacro[FLD_IDX[fld]] || 0.25;
     const setPen = (isMid && isSetBatter && fld === "att") ? 0.018 : 0;
+    const cFld = (cDir && cDir.field && cDir.field[fld]) ? clamp(cDir.field[fld] * 0.50, -0.015, 0.015) : 0;
     scores[f] = -evBat
       + priorW * Math.log(Math.max(0.02, pr))
       + tacW * Math.log(Math.max(0.02, tPr))
-      - setPen;
+      - setPen
+      + cFld;
   }
 
   const temp = o.temp != null ? o.temp : diffCfg(m).temp * 0.75;
@@ -1074,6 +1509,7 @@ function pickBowler(api, m, inn, W, opts) {
   const dewAct = !!(m && m.dew && (m.cur % 2 === 1));
   const hasFrontPaceInPool = pool.some(id => !api.isSpin(id) && (!api.isFrontlineBowler || api.isFrontlineBowler(id)));
   const deathLeftOvers = Math.max(0, N - Math.max(Math.ceil(N * 0.8), overNow));
+  const cDir = getCoachDir(api, inn.bowl, o);
 
   const scores = new Array(pool.length);
   for (let b = 0; b < pool.length; b++) {
@@ -1140,7 +1576,17 @@ function pickBowler(api, m, inn, W, opts) {
       if (!isSp && wSub.clu >= 84) phBonus += 0.008;
       if (isSp && hasFrontPaceInPool && !(pt === "dry" && sk >= 88)) phBonus -= 0.012;
     }
-    scores[b] = -evBatOver + phBonus;
+    const cRot = cDir ? clamp(isSp ? (cDir.spinBias || 0) : (cDir.paceBias || 0), -0.014, 0.014) : 0;
+    const cDNA = getPlayerDNA(api, cand);
+    const sDNA = getPlayerDNA(api, inn.st);
+    let muBonus = 0;
+    if (pp && cDNA.bowlTag === "New-Ball Swing") muBonus += 0.006;
+    if (dth && (cDNA.bowlTag === "Death Yorker" || cDNA.bowlTag === "Cutter / Slower-Ball")) muBonus += 0.007;
+    if (mid && (cDNA.bowlTag === "Mystery Spin" || cDNA.bowlTag === "Control / Dart Spin" || cDNA.bowlTag === "Attacking Wrist Spin") && !dewAct) muBonus += 0.005;
+    if (isSp && sDNA.weakness === "spinW") muBonus += 0.006;
+    if (cDNA.bowlTag === "Matchup Off-Spin" && sDNA.lh) muBonus += 0.006;
+    if (!isSp && cDNA.bowlLh && !sDNA.lh && pp) muBonus += 0.005;
+    scores[b] = -evBatOver + phBonus + cRot + clamp(muBonus, -0.012, 0.014);
   }
 
   const temp = o.temp != null ? o.temp : diffCfg(m).temp * 0.6;
@@ -1235,7 +1681,7 @@ const AlphaCr = {
   IN_DIM, INTENTS, BAT_ZONES, ALL_DELS, BOWL_LINES, FIELDS, FLD_ZONES,
   DEL_IDX, INT_IDX, LINE_IDX, FLD_IDX, FZONE_IDX, BZONE_IDX,
   createEmptyWeights, forwardValue, forwardPolicy,
-  encodeState, t20TeacherTargets, recordBall,
+  encodeState, t20TeacherTargets, recordBall, seedOppMem, exportOppMem, getPlayerDNA, T20I_PROFILES,
   pickIntent, pickBatZone, pickDelivery, pickField, pickFieldFull, pickFieldZones,
   pickBowler, pickNextBat, pickImpactBowler,
   shadowProbs, evalPostBallV
