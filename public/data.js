@@ -227,7 +227,7 @@ const SLOTS=[["Slip",-26,-92,0],["Gully",-58,-68,0],["Point",-82,-34,0],["Cover"
 const slotOf=n=>SLOTS.find(a=>a[0]===n);
 function spotStats(sp){const o={deep:0,leg:0,behind:0,offD:0,offI:0,legD:0,legI:0};for(const n of sp){const q=slotOf(n);if(!q)continue;if(q[3])o.deep++;if(q[1]>0){o.leg++;if(q[2]<-74)o.behind++}if(q[1]<0){q[3]?o.offD++:o.offI++}else{q[3]?o.legD++:o.legI++}}return o}
 /* phase: 0 powerplay, 1 middle, 2 death */
-const maxOut=ph=>ph===0?2:ph===2?5:4;
+const maxOut=ph=>ph===0?2:5;
 function spotsLegal(sp,ph){if(!Array.isArray(sp)||sp.length!==9||new Set(sp).size!==9||sp.some(n=>!slotOf(n)))return"Pick 9 different fielding spots";const k=spotStats(sp);if(k.deep>maxOut(ph))return"Max "+maxOut(ph)+" outside the circle in this phase";if(k.leg>5)return"Max 5 on the leg side";if(k.behind>2)return"Max 2 behind square leg";return""}
 const PRESPOT={att:["Slip","Gully","Point","Cover","Mid-off","Mid-on","Midwicket","Square leg","Short fine leg"],bal:["Slip","Point","Cover","Mid-off","Mid-on","Midwicket","Short fine leg","Deep point","Deep square leg"],balm:["Point","Cover","Mid-off","Mid-on","Square leg","Short fine leg","Third man","Deep cover","Deep midwicket"],def:["Third man","Point","Deep cover","Cover","Mid-off","Long-on","Midwicket","Deep square leg","Short fine leg"],death:["Third man","Point","Deep cover","Long-off","Long-on","Mid-on","Deep midwicket","Square leg","Short fine leg"]}; /* v521: balanced 360-deg IPL presets, no 160-deg leg-side desert or off-side double-stacking */
 const presetSpots=(f,ph)=>{if(ph===0&&(f==="def"||f==="death"))return PRESPOT.bal.slice();if(ph===1&&f==="death")return PRESPOT.def.slice();return(f==="bal"&&ph>0?PRESPOT.balm:PRESPOT[f]||PRESPOT.bal).slice();};
