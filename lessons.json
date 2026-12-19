@@ -1,62 +1,65 @@
 {
-  "at": "2026-12-19T16:26:45.007Z",
-  "winPct": 47.5,
+  "at": "2026-12-19T20:53:52.666Z",
+  "winPct": 40,
   "matches": 120,
   "phases": {
     "pp": {
-      "batRPO": 7.18,
-      "champBatRPO": 7.76,
-      "batBallsPerWkt": 10.4,
-      "champBallsPerWkt": 11.8,
+      "batRPO": 7.36,
+      "champBatRPO": 7.82,
+      "batBallsPerWkt": 10.2,
+      "champBallsPerWkt": 13.3,
       "intents": {
-        "neu": 1154,
-        "agg": 1369,
-        "hard": 761,
-        "def": 22
+        "agg": 1204,
+        "neu": 1076,
+        "hard": 978,
+        "def": 44
       }
     },
     "mid": {
-      "batRPO": 8.92,
-      "champBatRPO": 9.09,
-      "batBallsPerWkt": 12.1,
-      "champBallsPerWkt": 12.6,
+      "batRPO": 8.48,
+      "champBatRPO": 9.63,
+      "batBallsPerWkt": 11,
+      "champBallsPerWkt": 13.1,
       "intents": {
-        "hard": 1065,
-        "agg": 2079,
-        "neu": 1557,
-        "def": 92
+        "neu": 1534,
+        "agg": 1974,
+        "hard": 1350,
+        "def": 43
       }
     },
     "death": {
-      "batRPO": 11.34,
-      "champBatRPO": 10.2,
-      "batBallsPerWkt": 10.7,
-      "champBallsPerWkt": 9,
+      "batRPO": 11.76,
+      "champBatRPO": 9.17,
+      "batBallsPerWkt": 9.5,
+      "champBallsPerWkt": 10.3,
       "intents": {
-        "agg": 347,
-        "hard": 583,
-        "neu": 158,
-        "def": 18
+        "agg": 310,
+        "hard": 665,
+        "neu": 114,
+        "def": 10
       }
     }
   },
   "focus": {
     "bat": {
-      "pp": 1.22,
-      "mid": 1.07,
-      "death": 1
+      "pp": 1.26,
+      "mid": 1.39,
+      "death": 1.05
     },
     "bowl": {
-      "pp": 1.12,
-      "mid": 1.03,
+      "pp": 1.09,
+      "mid": 1.23,
       "death": 1
     }
   },
   "notes": [
-    "In the powerplay: its side scored 7.2 an over vs champion's 7.8 (weaker batting or leakier bowling there)",
-    "Intents in the powerplay: neu 35%, agg 41%, hard 23%, def 1%",
-    "Intents in the middle overs: hard 22%, agg 43%, neu 32%, def 2%",
-    "Intents in the death overs: agg 31%, hard 53%, neu 14%, def 2%",
-    "Losses batting first: 39, losses chasing: 24"
+    "In the powerplay: its side scored 7.4 an over vs champion's 7.8 (weaker batting or leakier bowling there)",
+    "In the powerplay: its batters lost a wicket every 10 balls vs champion's every 13",
+    "Intents in the powerplay: agg 36%, neu 33%, hard 30%, def 1%",
+    "In the middle overs: its side scored 8.5 an over vs champion's 9.6 (weaker batting or leakier bowling there)",
+    "In the middle overs: its batters lost a wicket every 11 balls vs champion's every 13",
+    "Intents in the middle overs: neu 31%, agg 40%, hard 28%, def 1%",
+    "Intents in the death overs: agg 28%, hard 61%, neu 10%, def 1%",
+    "Losses batting first: 39, losses chasing: 33"
   ]
 }
