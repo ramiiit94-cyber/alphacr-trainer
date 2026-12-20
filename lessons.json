@@ -1,41 +1,41 @@
 {
-  "at": "2026-12-20T14:21:05.508Z",
-  "winPct": 52.5,
+  "at": "2026-12-20T16:43:12.571Z",
+  "winPct": 48.8,
   "matches": 160,
   "phases": {
     "pp": {
-      "batRPO": 7.56,
-      "champBatRPO": 7.57,
-      "batBallsPerWkt": 10.9,
-      "champBallsPerWkt": 10.9,
+      "batRPO": 7.2,
+      "champBatRPO": 7.19,
+      "batBallsPerWkt": 11,
+      "champBallsPerWkt": 10.2,
       "intents": {
-        "hard": 965,
-        "agg": 1832,
-        "neu": 1584,
-        "def": 5
+        "hard": 802,
+        "agg": 1825,
+        "neu": 1750,
+        "def": 7
       }
     },
     "mid": {
-      "batRPO": 9.04,
-      "champBatRPO": 8.99,
-      "batBallsPerWkt": 12.6,
-      "champBallsPerWkt": 12.6,
+      "batRPO": 9.07,
+      "champBatRPO": 8.76,
+      "batBallsPerWkt": 12.3,
+      "champBallsPerWkt": 12,
       "intents": {
-        "agg": 3212,
-        "hard": 1321,
-        "neu": 2048,
-        "def": 24
+        "agg": 3296,
+        "hard": 1219,
+        "neu": 2023,
+        "def": 19
       }
     },
     "death": {
-      "batRPO": 10.57,
-      "champBatRPO": 10.07,
-      "batBallsPerWkt": 10.2,
-      "champBallsPerWkt": 10,
+      "batRPO": 11.96,
+      "champBatRPO": 9.95,
+      "batBallsPerWkt": 10.9,
+      "champBallsPerWkt": 9.6,
       "intents": {
-        "hard": 773,
-        "agg": 486,
-        "neu": 349,
+        "hard": 892,
+        "agg": 485,
+        "neu": 215,
         "def": 7
       }
     }
@@ -53,9 +53,9 @@
     }
   },
   "notes": [
-    "Intents in the powerplay: hard 22%, agg 42%, neu 36%, def 0%",
-    "Intents in the middle overs: agg 49%, hard 20%, neu 31%, def 0%",
-    "Intents in the death overs: hard 48%, agg 30%, neu 22%, def 0%",
-    "Losses batting first: 41, losses chasing: 35"
+    "Intents in the powerplay: hard 18%, agg 42%, neu 40%, def 0%",
+    "Intents in the middle overs: agg 50%, hard 19%, neu 31%, def 0%",
+    "Intents in the death overs: hard 56%, agg 30%, neu 13%, def 0%",
+    "Losses batting first: 50, losses chasing: 32"
   ]
 }
