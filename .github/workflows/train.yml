@@ -1,4 +1,4 @@
-name: AlphaCr v2 Turbo Trainer (Public Unlimited Free Minutes)
+name: AlphaCr v3.0 Grandmaster Turbo Trainer
 
 on:
   schedule:
@@ -6,9 +6,13 @@ on:
   workflow_dispatch:
     inputs:
       matches:
-        description: 'Self-play training matches per run'
+        description: 'Search-guided self-play training matches per run'
         required: false
-        default: '300'
+        default: '320'
+      bench:
+        description: 'A/B benchmark matches per format (10ov + 20ov = 2x this)'
+        required: false
+        default: '80'
       force_adopt:
         description: 'Adopt candidate even if A/B win rate < 51.5% (true/false)'
         required: false
@@ -34,20 +38,30 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Train & A/B Benchmark AlphaCr v2 (challenger + lessons + focus)
+      - name: Restore rolling replay buffer cache
+        uses: actions/cache@v4
+        with:
+          path: replay_buf.json.gz
+          key: alphacr-v3-replay-${{ github.run_id }}
+          restore-keys: |
+            alphacr-v3-replay-
+
+      - name: Train & A/B Benchmark AlphaCr v3.0 (Search + TD(lambda) + AWR + PFSP HoF)
         id: train
         env:
-          AC_MATCHES: ${{ github.event.inputs.matches || '300' }}
+          AC_MATCHES: ${{ github.event.inputs.matches || '320' }}
+          AC_BENCH: ${{ github.event.inputs.bench || '80' }}
+          AC_SEARCH_FRAC: '0.50'
           FORCE_ADOPT: ${{ github.event.inputs.force_adopt || 'false' }}
         run: node ac_cycle.js
 
-      - name: Save weights, challenger and lessons to public trainer repo
+      - name: Save weights, challenger, lessons, HoF and Elo to public trainer repo
         run: |
           git config user.name "alphacr-bot"
           git config user.email "alphacr-bot@users.noreply.github.com"
-          git add -A .   # alphacr_w.json, lessons.json, challenger.json (added, updated or removed)
+          git add -A .
           if git diff --cached --quiet; then echo "nothing to save"; else
-            if [ "${{ steps.train.outputs.adopted }}" = "true" ]; then MSG="AlphaCr Gen ${{ steps.train.outputs.gen }} (${{ steps.train.outputs.games }} games, ${{ steps.train.outputs.win }}% WR)"; else MSG="AlphaCr challenger kept training + lessons"; fi
+            if [ "${{ steps.train.outputs.adopted }}" = "true" ]; then MSG="AlphaCr Gen ${{ steps.train.outputs.gen }} (Elo ${{ steps.train.outputs.elo }}, ${{ steps.train.outputs.games }} games, ${{ steps.train.outputs.win }}% WR)"; else MSG="AlphaCr challenger kept training + lessons (Elo ${{ steps.train.outputs.elo }})"; fi
             git commit -m "$MSG" && git push
           fi
 
@@ -65,5 +79,5 @@ jobs:
           git config user.name "alphacr-bot"
           git config user.email "alphacr-bot@users.noreply.github.com"
           git add alphacr_w.json public/alphacr_w.json
-          git diff --cached --quiet || git commit -m "Auto-sync AlphaCr Gen ${{ steps.train.outputs.gen }} (${{ steps.train.outputs.games }} games, ${{ steps.train.outputs.win }}% WR)"
+          git diff --cached --quiet || git commit -m "Auto-sync AlphaCr Gen ${{ steps.train.outputs.gen }} (Elo ${{ steps.train.outputs.elo }}, ${{ steps.train.outputs.games }} games, ${{ steps.train.outputs.win }}% WR)"
           git push
