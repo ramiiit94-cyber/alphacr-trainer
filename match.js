@@ -2839,7 +2839,8 @@ function resolveBall(m, now) {
     inn.R += 1; inn.ex += 1; W.r += 1; inn.ov.push(nb ? "nb" : "wd");
     res = { r: 1, x: nb ? "nb" : "wd" }; if (nb || fh) inn.fh = true; // a wide on a free hit keeps the free hit
     const isOffWide = m.ch && m.ch.ax != null ? m.ch.ax > 0 : (!m.ch || m.ch.line !== "leg");
-    say(m, `${pre}: ${nb ? "No-ball! Overstepped the popping crease" : (isOffWide ? "Wide! Way outside off, out of reach" : "Wide! Strays down the leg side")} — one extra.${nb || fh ? " 🆓 FREE HIT next ball!" : ""}`, "x");
+    const w5a = nb ? 1 : wideExtra(m, inn, W, m.ch ? m.ch.ax : null, bowl, false); if (w5a === 5) { res.r = 5; res.wd5 = true; }
+    say(m, `${pre}: ${nb ? "No-ball! Overstepped the popping crease" : (isOffWide ? "Wide! Way outside off, out of reach" : "Wide! Strays down the leg side")}${w5a === 5 ? W5TXT : " — one extra."}${nb || fh ? " 🆓 FREE HIT next ball!" : ""}`, "x");
   } else if (m.ch && (m.ch.shot === "leave" || m.ch.pwr === "leave")) {
     // Batter chose to LEAVE the ball (shoulders arms)
     const rawAxL = m.ch.ax != null && isFinite(m.ch.ax) ? m.ch.ax : (m.ch.line === "off" ? 0.25 : m.ch.line === "leg" ? -0.22 : 0);
@@ -2850,7 +2851,8 @@ function resolveBall(m, now) {
       inn.R += 1; inn.ex += 1; W.r += 1; inn.ov.push("wd");
       if (fh) inn.fh = true;
       res = { r: 1, x: "wd", shot: "Leave" };
-      say(m, `${pre}: ${last(bat)} leaves it well alone — called Wide! One extra.${fh ? " 🆓 FREE HIT next ball!" : ""}`, "x");
+      const w5b = wideExtra(m, inn, W, rawAxL, bowl, true); if (w5b === 5) { res.r = 5; res.wd5 = true; }
+      say(m, `${pre}: ${last(bat)} leaves it well alone — called Wide!${w5b === 5 ? W5TXT : " One extra."}${fh ? " 🆓 FREE HIT next ball!" : ""}`, "x");
     } else {
       if (isBouncerBall) inn.bc = (inn.bc || 0) + 1;
       inn.fh = false;
@@ -2890,7 +2892,8 @@ function resolveBall(m, now) {
       inn.R += 1; inn.ex += 1; W.r += 1; inn.ov.push("wd");
       if (fh) inn.fh = true; // Free Hit carries over on a Wide!
       res = { r: 1, x: "wd" };
-      say(m, `${pre}: Wide! ${isOffWideMiss ? "Sails past the off-side tramline" : "Strays down the leg side past the pads"} — one extra.${fh ? " 🆓 FREE HIT next ball!" : ""}`, "x");
+      const w5c = wideExtra(m, inn, W, rawAxBall, bowl, false); if (w5c === 5) { res.r = 5; res.wd5 = true; }
+      say(m, `${pre}: Wide! ${isOffWideMiss ? "Sails past the off-side tramline" : "Strays down the leg side past the pads"}${w5c === 5 ? W5TXT : " — one extra."}${fh ? " 🆓 FREE HIT next ball!" : ""}`, "x");
     } else {
     if (isBouncerBall) inn.bc = (inn.bc || 0) + 1;
     let preHow = null;
@@ -4786,7 +4789,8 @@ function resolveSkill(m, now, h) {
   let res, tl = "", apl = 0, ftOk = null;
   if (dv.wd) {
     inn.R += 1; inn.ex += 1; W.r += 1; inn.ov.push("wd"); res = { r: 1, x: "wd" };
-    say(m, `${pre}: Wide! ${dv.x > 0 ? "Way outside off" : "Down the leg side"} — one extra.`, "x");
+    const w5d = wideExtra(m, inn, W, dv.x, bowl, false); if (w5d === 5) { res.r = 5; res.wd5 = true; }
+    say(m, `${pre}: Wide! ${dv.x > 0 ? "Way outside off" : "Down the leg side"}${w5d === 5 ? W5TXT : " — one extra."}`, "x");
   } else {
     const contact=h.cc20,forced20=contactOutcome20(contact,dv,arrivalLine14(dv));
     const arrival14=arrivalLine14(dv), onSt = Math.abs(arrival14) < .3 && z !== "bouncer";
@@ -4965,9 +4969,18 @@ function inningsOver(m) {
 }
 /* a ball aimed outside the wide guidelines (beyond the tramlines, adjusted for batter stance) is called Wide */
 const wideLines = m => { /* v342: calibrated off-side wide tramline (0.49m) so 0.53-0.59m balls are realistically called wide */
-  const stc = !m.ch ? 0 : (Number(m.ch.stance) || 0), off = 0.49 + Math.max(0, stc) * 0.18, leg = -0.29 + Math.min(0, stc) * 0.16;
-  return { off, leg, offOut: off + 0.12, legOut: leg - 0.06 };
+  const stc = !m.ch ? 0 : (Number(m.ch.stance) || 0), off = 0.774 + Math.max(0, stc) * 0.18, leg = -0.29 + Math.min(0, stc) * 0.16;
+  return { off, leg, offOut: off + 0.08, legOut: leg - 0.06 }; /* v549: ICC wide guide line 0.89 m from middle stump */
 };
+/* v549: a wide that beats the keeper runs away for five wides (rare: more often down leg, from pace) */
+const wideExtra = (m, inn, W, axv, bowl, left) => {
+  const offS = axv == null || !isFinite(axv) ? true : axv > 0;
+  const p = clamp((offS ? 0.012 : 0.035) + (isSpin(bowl) ? -0.008 : 0.006) - (left ? 0.01 : 0), 0.003, 0.05);
+  if (rnd() >= p) return 1;
+  inn.R += 4; inn.ex += 4; W.r += 4; for (let k = 0; k < 4; k++) inn.ov.push("wd");
+  return 5;
+};
+const W5TXT = " Beats the keeper and races away — FIVE wides!";
 const wideAim = (m, del) => {
   if (!m.tac || !m.ch || m.ch.ax == null) return false;
   const L = wideLines(m), inn = m.inn && m.inn[m.cur];

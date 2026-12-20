@@ -1,14 +1,18 @@
-# AlphaCr v2 Turbo Trainer
+# AlphaCr v3.0 Grandmaster Turbo Trainer
 
-Public GitHub Actions trainer for AlphaCr v2 (uses unlimited free Actions minutes on public repos).
+Runs unlimited free 4-core parallel AlphaZero-style self-play on GitHub Actions every 6 hours and auto-syncs promoted `alphacr_w.json` weights (`ver: 2, inDim: 42`, 100% compatible with your live game server) to your private game repo.
 
-## Schedule & Power
-- Runs automatically **every 6 hours** (`0 */6 * * *`) — 4 runs/day.
-- Trains **300 self-play matches** per run (configurable via manual **Run workflow**).
-- Runs a **120-match swapped-side A/B benchmark** (60 ten-over + 60 twenty-over).
-- Queues overlapping runs safely via `concurrency` (`cancel-in-progress: false`).
-- Automatically commits winning weights (`alphacr_w.json`) here and syncs both `alphacr_w.json` and `public/alphacr_w.json` to your private game repo.
+## What's Upgraded in v3.0
+1. **Search-Guided Self-Play (`AC_SEARCH_FRAC=0.50`)**: 50% of training games run full 2-ball Expectimax lookahead (`lookahead: true`), distilling stronger search policies ($\pi_{\text{search}}$) into the neural heads.
+2. **TD($\lambda = 0.72$) Value Targets**: Replaces noisy binary 0/1 match labels with backward TD($\lambda$) returns evaluated against the frozen champion Value head.
+3. **Advantage-Weighted Regression (AWR)**: Reinforces high-advantage deliveries/shots even in lost matches and suppresses reckless moves even in won matches.
+4. **Persistent Rolling Replay Buffer (`replay_buf.json.gz`)**: Cached across GitHub Actions runs via `actions/cache@v4` (50/50 fresh + replay mix) to eliminate catastrophic forgetting across phases.
+5. **PFSP League + Hall of Fame (`hof/`)**: Trains against 40% self-play, 35% Champion/Hall-of-Fame snapshots, and 25% Rules sparring so AlphaCr never cycles or forgets how to beat earlier styles.
+6. **Multi-Core `worker_threads` + AdamW + Cosine LR + Grad Clip + True Elo (`elo_history.json`)**: Uses all 4 GitHub Actions CPU cores for ~3x faster training & 160-match swapped-side A/B gating.
 
-## Setup Secrets (Settings -> Secrets and variables -> Actions)
-1. `GAME_REPO` — your private game repo in `owner/repo` format (e.g. `ramiiit94-cyber/your-game-repo`)
-2. `GAME_REPO_TOKEN` — Fine-grained Personal Access Token with **Contents: Read and write** permission on your private game repo.
+## Manual Run
+```bash
+node ac_cycle.js
+# Or quick local verification:
+AC_MATCHES=16 AC_BENCH=8 AC_RULES_BENCH=8 node ac_cycle.js
+```
