@@ -1,61 +1,62 @@
 {
-  "at": "2026-12-29T23:02:36.631Z",
-  "winPct": 51.2,
+  "at": "2026-12-30T04:31:49.224Z",
+  "winPct": 46.9,
   "matches": 160,
   "phases": {
     "pp": {
-      "batRPO": 7.88,
-      "champBatRPO": 7.63,
-      "batBallsPerWkt": 13.5,
-      "champBallsPerWkt": 11.6,
+      "batRPO": 7.15,
+      "champBatRPO": 7.31,
+      "batBallsPerWkt": 12.7,
+      "champBallsPerWkt": 12.2,
       "intents": {
-        "neu": 1667,
-        "agg": 2004,
-        "hard": 745,
-        "def": 1
+        "hard": 664,
+        "agg": 2000,
+        "neu": 1734,
+        "def": 10
       }
     },
     "mid": {
-      "batRPO": 9.31,
-      "champBatRPO": 9.37,
-      "batBallsPerWkt": 14,
-      "champBallsPerWkt": 12.7,
+      "batRPO": 8.56,
+      "champBatRPO": 8.84,
+      "batBallsPerWkt": 11.7,
+      "champBallsPerWkt": 12.6,
       "intents": {
-        "hard": 1350,
-        "neu": 1951,
-        "def": 22,
-        "agg": 3427
+        "hard": 1232,
+        "agg": 3148,
+        "neu": 2139,
+        "def": 26
       }
     },
     "death": {
-      "batRPO": 10.34,
-      "champBatRPO": 10.35,
-      "batBallsPerWkt": 8.8,
-      "champBallsPerWkt": 10.7,
+      "batRPO": 9.9,
+      "champBatRPO": 10.12,
+      "batBallsPerWkt": 8.7,
+      "champBallsPerWkt": 11.8,
       "intents": {
-        "hard": 967,
-        "agg": 506,
-        "neu": 363,
-        "def": 3
+        "hard": 924,
+        "agg": 306,
+        "neu": 329,
+        "def": 9
       }
     }
   },
   "focus": {
     "bat": {
-      "pp": 1,
-      "mid": 1.02,
-      "death": 1.11
+      "pp": 1.04,
+      "mid": 1.11,
+      "death": 1.21
     },
     "bowl": {
-      "pp": 1,
-      "mid": 1.01,
-      "death": 1
+      "pp": 1.03,
+      "mid": 1.06,
+      "death": 1.04
     }
   },
   "notes": [
-    "Intents in the powerplay: neu 38%, agg 45%, hard 17%, def 0%",
-    "Intents in the middle overs: hard 20%, neu 29%, def 0%, agg 51%",
-    "Intents in the death overs: hard 53%, agg 28%, neu 20%, def 0%",
-    "Losses batting first: 46, losses chasing: 32"
+    "Intents in the powerplay: hard 15%, agg 45%, neu 39%, def 0%",
+    "Intents in the middle overs: hard 19%, agg 48%, neu 33%, def 0%",
+    "In the death overs: its batters lost a wicket every 9 balls vs champion's every 12",
+    "Intents in the death overs: hard 59%, agg 20%, neu 21%, def 1%",
+    "Losses batting first: 48, losses chasing: 37"
   ]
 }
