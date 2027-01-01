@@ -187,6 +187,19 @@ function attachDB(DB) {
   })();
 }
 
+/* v614: every team has all four specialist coaches (batting, bowling, fielding, strength) from the first ball of each season */
+const STAFF4 = ["bat", "bowl", "fld", "str"];
+function fullStaff(ow) {
+  ow.staff = { bat: 1, bowl: 1, fld: 1, str: 1 }; ow.four = 1;
+  ow.staffProfiles = ow.staffProfiles || {};
+  return ow;
+}
+function fillAllStaff() {
+  const all = Object.keys(HOME_PITCH), fresh = all.filter(k => !ST.owners[k] || !ST.owners[k].four);
+  for (const k of all) ensureOwner(k);
+  for (const k of all) { const ow = ST.owners[k]; for (const r of STAFF4) if (ow.staff[r] && !SPECIALIST_PROFILES[ow.staffProfiles[r]]) ow.staffProfiles[r] = defaultStaffProfileFor(k, r); }
+  return fresh.length;
+}
 function ensureOwner(teamKey) {
   const tr = OWNER_TRAITS[teamKey] || { archetype: "Balanced Owner", patience: 0.60, starBias: 0.0, devSpend: 0.70, pushAgg: 0.08 };
   if (!ST.owners[teamKey]) {
@@ -210,8 +223,9 @@ function ensureOwner(teamKey) {
     if (ow.starBias == null) ow.starBias = tr.starBias;
     if (ow.devSpend == null) ow.devSpend = tr.devSpend;
     if (ow.pushAgg == null) ow.pushAgg = tr.pushAgg;
-    if (!ow.staff) ow.staff = { bat: 0, bowl: 0, fld: 0, str: 0 };
   }
+  if (!ST.owners[teamKey].four) fullStaff(ST.owners[teamKey]);
+  if (!ST.owners[teamKey].staffProfiles) ST.owners[teamKey].staffProfiles = {};
   return ST.owners[teamKey];
 }
 
@@ -290,7 +304,7 @@ function reviewAndNegotiate(table, champ, res, teams, resMap) {
     const isHuman = teams && teams[k] && !teams[k].ai;
     const ow = ensureOwner(k);
     ow.scoutingBoost = 0; // reset 1-season perk
-    ow.staff = { bat: 0, bowl: 0, fld: 0, str: 0 }; // reset 1-season specialist staff
+    fullStaff(ow); // a new season: all four specialist coaches are there again
     const rank = rankOf[k] || totalTeams;
     const playoff = rank <= Math.min(4, Math.ceil(totalTeams / 2));
     const isChamp = champ === k;
@@ -536,6 +550,7 @@ function coachDirective(teamKey) {
   }
   return {
     style: s,
+    name: c.name, /* v552: shown in the coach talk */
     skill,
     bat: outBat,
     bowl: outBowl,
@@ -859,9 +874,8 @@ function buyStaff(team, role, profileId) {
     ? profileId
     : defaultStaffProfileFor(team, role);
   const prof = chosenId ? SPECIALIST_PROFILES[chosenId] : null;
-  if (ow.staff[role]) return { ok: false, err: `${spec.label} already hired this season` };
-  const activeCnt = Object.values(ow.staff).filter(Boolean).length;
-  if (activeCnt >= 4) return { ok: false, err: "All 4 Specialist Coach departments are filled this season!" };
+  const nowId = ow.staffProfiles[role] || defaultStaffProfileFor(team, role);
+  if (ow.staff[role] && (!profileId || nowId === chosenId)) return { ok: false, err: `${spec.label} already works for you this season` }; // another one may be signed in his place
   const takenIds = getTakenStaffIds(team);
   if (prof && takenIds.has(prof.id)) return { ok: false, err: `${prof.name} is already hired by another franchise this season!` };
   const cost = (prof && prof.cost) || spec.cost;
@@ -875,6 +889,7 @@ function buyStaff(team, role, profileId) {
 }
 
 function getDevEffects() {
+  fillAllStaff();
   const players = {};
   for (const [k, v] of Object.entries(ST.playerDev || {})) {
     if (!v) continue;
@@ -958,6 +973,7 @@ function intensiveTrain(team, slotIdx, P, isYoungFn) {
 }
 
 function hubSnapshot(r, M, P, ScoutAI, includeWarRoom) {
+  fillAllStaff();
   const base = snapshot();
   const s = r && r.s;
   const teams = (s && s.teams) || {};

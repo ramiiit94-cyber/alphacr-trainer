@@ -2,9 +2,10 @@
 /* Ball-by-ball T20 match engine + tournament for the IPL Auction Room.
    Every ball: batting side picks an intent, bowling side picks a delivery. The result comes from
    player skill, the intent-vs-delivery matchup, match phase and how predictable the bowler is. */
-const { P, OS, SPIN, OPEN, YOUNG, STATS, SLOTS, style: _STY0, attr: ATT, spotStats, spotsLegal, presetSpots, fldOfSpots } = require("./public/data.js");
+const { P, OS, SPIN, OPEN, YOUNG, STATS, SLOTS, style: _STY0, attr: ATT, spotStats, spotsLegal: _SL620, presetSpots, fldOfSpots } = require("./public/data.js");
 const _REAL_LHB = new Set("Gayle;Chris Gayle;David Warner;Gautam Gambhir;Shikhar Dhawan;Yuvraj Singh;Suresh Raina;Matthew Hayden;Michael Hussey;Ravindra Jadeja;Rishabh Pant;Ishan Kishan;Yashasvi Jaiswal;Sai Sudharsan;Rinku Singh;Shivam Dube;Sam Curran;Travis Head;Quinton de Kock;Nicholas Pooran;Tilak Varma;Abhishek Sharma;Axar Patel;Sunil Narine;Trent Boult;Mitchell Starc;Arshdeep Singh;T Natarajan;Mustafizur Rahman;Khaleel Ahmed;Kuldeep Yadav;Jaydev Unadkat;Ashish Nehra;Zaheer Khan;Sourav Ganguly;Adam Gilchrist;Kumar Sangakkara;Sanath Jayasuriya;Ben Stokes;David Miller;Shimron Hetmyer;Devon Conway;Rachin Ravindra;Moeen Ali;Devdutt Padikkal;Nitish Rana;Venkatesh Iyer;Washington Sundar;Krunal Pandya;Rahul Tewatia;Ryan Rickelton;Eoin Morgan;JP Duminy;Graeme Smith;Shaun Marsh;Parthiv Patel;Irfan Pathan;Jesse Ryder;Corey Anderson;James Faulkner;Daniel Vettori;Mitchell Johnson;Doug Bollinger;Dirk Nannes;Mitchell McClenaghan;Mitchell Santner;Marco Jansen;Josh Little;Mohsin Khan;Harpreet Brar;Shahbaz Ahmed;Mahipal Lomror;Abhishek Porel;Nehal Wadhera;Priyansh Arya;Vaibhav Suryavanshi;Rilee Rossouw;Evin Lewis;Sherfane Rutherford;Jacob Bethell;Alex Carey;Kamindu Mendis;David Willey;Daniel Sams;Spencer Johnson;Reece Topley;Obed McCoy;Wayne Parnell;Noor Ahmad;Sai Kishore;Tabraiz Shamsi;Keshav Maharaj;Shakib Al Hasan;Akeal Hosein;Lalit Yadav;Bipul Sharma;Pawan Negi;Shahbaz Nadeem;Pragyan Ojha;RP Singh;Pradeep Sangwan;Barinder Sran;Saurabh Tiwary;Mukesh Choudhary;Chetan Sakariya;Arshad Khan;Swapnil Asnodkar;Ashok Menaria;Shadab Jakati;Murali Kartik;Iqbal Abdulla;Albie Morkel".split(";"));
 const STY = i => { const s = _STY0(i); if (P[i]) s.lh = _REAL_LHB.has(P[i][0]); return s; };
+const spotsLegal = (sp, ph) => _SL620(sp, ph === 1 ? 2 : ph); /* v620: real T20 rule: 2 outside the circle in the powerplay, 5 after it */
 let PROF = { b: {}, o: {}, s: {}, l: {} }; try { PROF = require("./public/profiles.js"); } catch (e) { /* real-player profiles are optional */ }
 let AlphaCr = null; try { AlphaCr = require("./alphacr.js"); } catch (e) { /* optional Hybrid AlphaZero-Cricket module */ }
 const _D = require("./public/data.js"); // an old data.js on the server must never freeze a match: fall back to "everything allowed"
@@ -12,7 +13,7 @@ const arsenal = _D.arsenal || (() => ["Y", "B", "S", "C", "L", "O", "I", "G", "A
 
 const INTENTS = ["def", "neu", "agg", "hard"];
 const PACE = ["york", "bounce", "good", "slow", "wide"], SPIN_D = ["stock", "flight", "arm", "googly"];
-const DNAME = { full: "missed yorker, full toss", york: "yorker", bounce: "bouncer", good: "good length ball", slow: "slower ball", wide: "wide outside off", stock: "stock ball", flight: "flighted ball", arm: "quicker arm ball", googly: "wrong'un" };
+const DNAME = { full: "missed yorker, full toss", york: "yorker", bounce: "bouncer", good: "good length ball", slow: "slower ball", wide: "outside off", stock: "stock ball", flight: "flighted ball", arm: "quicker arm ball", googly: "wrong'un" };
 const rnd = () => Math.random();
 const SIX_CAL = 4.0;
 /* v298 AI balance knobs, tuned with balance.js against IPL 2025 (9.6 RPO, ~19 sixes, ~32 fours, ~12-13 wkts a match, about a third dot balls) */
@@ -177,7 +178,9 @@ function bestXI(sq, pitch) {
   return xi;
 }
 const ordKey = i => OPEN.has(nm(i)) ? 0 : ANCHOR.has(nm(i)) ? 1 : P[i][1] === "BAT" && !FINISH.has(nm(i)) ? 1.5 : P[i][1] === "WK" ? 2 : P[i][1] === "AR" && !FINISH.has(nm(i)) ? 3 : FINISH.has(nm(i)) ? 3.5 : 4; // openers first, anchors next, finishers low: nobody starts in a slot that costs him power
-const battingOrder = xi => xi.slice().sort((a, b) => ordKey(a) - ordKey(b) || batSkill(b) - batSkill(a));
+const battingOrder = xi => { const x = xi.slice().sort((a, b) => ordKey(a) - ordKey(b) || batSkill(b) - batSkill(a));
+  for (let t = 0; t < 11; t++) for (let k = x.length - 1; k > 3; k--) if (batSkill(x[k]) - batSkill(x[k - 1]) >= 7) { const q = x[k]; x[k] = x[k - 1]; x[k - 1] = q; } /* v620: from No. 4 down a much better batter never waits behind a weaker all-rounder */
+  return x; };
 const isOS = i => OS.has(nm(i));
 function fixXI(x, sq) { // a picked XI must have 11 players and at most 4 overseas: swap the weakest extra overseas for the best Indians on the bench without dropping below 5 bowlers
   x = x.slice(0, 11); let os = x.filter(isOS);
@@ -229,7 +232,7 @@ const FIELD = {
   trap: { m: [1.02, .9, 1.02, 1, 1, 1.05] }, // short-ball trap: deep square leg + fine leg back for the hook
   ring: { m: [.94, 1, 1.02, 1.04, 1, 1] } // off-side ring: six on the off side, leg side open
 };
-const FNAME = { att: "attacking field", bal: "balanced field", def: "defensive field", death: "death-overs field", trap: "short-ball trap", ring: "off-side ring" };
+const FNAME = { att: "attacking field", bal: "balanced field", def: "defensive field", death: "spread-out field", trap: "short-ball trap", ring: "off-side ring" };
 const TB = (m, inn) => m.fc ? 5994 : (inn && inn.so ? 1 : m.ov) * 6; /* v317 first-class: no overs limit per innings (the clock ends it) */
 
 /* ---------- realism: batter strengths & weaknesses, bowler specialities, pitch & dew ---------- */
@@ -327,6 +330,10 @@ function fieldQ(inn) { // -3 (butter-fingers) .. +4 (gun fielding side), driven 
 }
 const dropP = inn => { const fa = fieldSubAvg(inn); return clamp(.13 - ((fa.cat - 75) / 3.5) * .022, .035, .21); };
 const saveP = inn => { const fa = fieldSubAvg(inn); return clamp((((fa.agi + fa.div) * 0.5 - 73) / 3.5) * .026, 0, .12); };
+/* v579 fielding that matters: the catcher's own hands, a real keeper or a stand-in */
+const keeperQ = inn => { const wk0 = (inn.bx || []).find(i => P[i][1] === "WK"); if (wk0 == null) return { kq: 52, noWK: true }; const f = getSubStats(wk0).fld; return { kq: 0.65 * f.cat + 0.35 * f.div, noWK: false, wk: wk0 }; };
+const catchDropP = (inn, ct) => { const team = dropP(inn); if (ct == null || !P[ct]) return team; const own = clamp(.13 - ((getSubStats(ct).fld.cat - 75) / 3.5) * .022, .03, .26); return .25 * team + .75 * own; };
+const pickCatcher = (inn, bowl) => { const fld = (inn.bx || []).filter(i => i !== bowl), wk = fld.find(i => P[i][1] === "WK"), out = fld.filter(i => i !== wk); return out.length ? out[Math.floor(rnd() * out.length)] : fld.length ? fld[0] : bowl; };
 const throwP = inn => { const fa = fieldSubAvg(inn); return clamp(-((fa.arm - 75) / 3.5) * .012, 0, .045); };
 /* real IPL career style (approx.): batters [strike rate, average], bowlers [economy, balls per wicket] */
 const BSTY = { "Virat Kohli": [132, 39], "AB de Villiers": [152, 40], "Chris Gayle": [149, 39], "Rohit Sharma": [131, 29], "Suryakumar Yadav": [150, 32], "MS Dhoni": [137, 39], "KL Rahul": [135, 45],
@@ -462,6 +469,7 @@ function realMul(m, inn, bat, bowl, intent, del, eff, ln) {
   if (!inn.so && chase(m)) {
     const remOv = Math.max(0.5, (TB(m, inn) - inn.B) / 6);
     const reqRpo = Math.max(0, ((m.tgt || 0) - inn.R) / remOv);
+    mul([.87, .84, 1.17, 1.02], "CHASE"); /* v611: the pressure of a chase. Real IPL 2008-26: the team that bats first wins 45%; it was 36% here */
     if (reqRpo > 10.5) mul([.96, .95, 1.05, 1.02], null);
   }
   // Pro Tactics: Bowler setup pressure (consecutive dots build miscue risk on surprise variations)
@@ -564,7 +572,7 @@ function setSpots(m, team, spots) { // bowling side moves its fielders (only leg
   const bad = spotsLegal(spots, phaseOf(m, inn)); if (bad) return bad;
   inn.spots = spots.slice(); inn.fld = fldOfSpots(spots);
   if (m.ch) m.ch.fldOpen = 0;
-  if (m.need === "ball" || m.need === "bowl") { const now = Date.now(); if (inn._fldBall !== inn.B) { inn._fldBall = inn.B; inn._fldResets = 0; } if ((inn._fldResets || 0) < 2) { inn._fldResets = (inn._fldResets || 0) + 1; m.dl = Math.max(m.dl || 0, now + Math.min(18000, (m.bs || 30) * 1000)); m.at = now; } }
+  if (m.need === "ball" || m.need === "bowl") { fldKeep(m); }
   return "";
 }
 /* [fours, sixes, wickets, dots] from where the batter hits, given the field and the bowler's line */
@@ -605,8 +613,14 @@ function tacMul(m, inn, bat, ln3, eff) {
   // v474: Recognize two-fielder straight/deep brackets (e.g. Long-off at 157.5° + Long-on at 202.5° flanking 180°)
   const strDeepCnt = (inn.spots || []).filter(n => n === "Long-off" || n === "Long-on").length;
   const strInnerCnt = (inn.spots || []).filter(n => n === "Mid-off" || n === "Mid-on").length;
+  if (m.ch) m.ch._gapRun = null;
   if (m.ch && m.ch.wang != null && isFinite(m.ch.wang)) {
     const gW = gaps(m.ch.wang, inn.fld, inn.spots);
+    /* v551: a ground shot hit straight at a fielder: an inner-ring man stops the single and the two, a boundary rider in line turns the two into one */
+    if (gW.inner < 8) m.ch._gapRun = [0.55, 0.30, 0.15, 1.35];
+    else if (gW.inner < 12) m.ch._gapRun = [0.85, 0.60, 0.40, 1.15];
+    else if (gW.deep < 9) m.ch._gapRun = [1.10, 0.45, 0.20, 1.00];
+    else if (gW.deep < 14) m.ch._gapRun = [1.05, 0.75, 0.55, 1.00];
     const brkD = isBracketed(m.ch.wang, inn.fld, inn.spots, true, 26);
     const brkI = isBracketed(m.ch.wang, inn.fld, inn.spots, false, 38) && strInnerCnt >= 2 && adiff(m.ch.wang, 180) <= 22;
     if (brkD || gW.deep < 11) {
@@ -664,6 +678,10 @@ function tacMul(m, inn, bat, ln3, eff) {
     if (legWin >= 3 && legLineRep < 2) legLineRep = 2;
     else if (legWin >= 2 && legLineRep < 1) legLineRep = 1;
   }
+  /* v551: hitting the same spot is good bowling. Only a repeated SLOT ball (half-volley zone, not a yorker) to a SET batter gets read and hit */
+  const spotRaw = spotRep;
+  { const fcd = (inn.bt && inn.bt[bat] && inn.bt[bat].b) || 0, slot = del !== "york" && ayCur >= 0.15 && ayCur < 0.32 && Math.abs(rawAx) <= 0.45;
+    if (!(slot && fcd >= 6)) spotRep = 0; }
   m.ch._spotRep = spotRep;
   m.ch._legLineRep = legLineRep;
 
@@ -940,18 +958,18 @@ function tacMul(m, inn, bat, ln3, eff) {
 
   // 4. Anti-Cheat: Bowler Spot-Spamming & Leg-Stump Line Spam Penalty
   if (spotRep >= 1 && it !== "def" && it !== "leave") {
-    const repBoost4 = spotRep >= 2 ? 1.65 : 1.28;
-    const repBoost6 = spotRep >= 2 ? 1.78 : 1.32;
-    const repDropW  = spotRep >= 2 ? 0.48 : 0.72;
-    f4 *= repBoost4; f6 *= repBoost6; fw *= repDropW; fdTac *= (spotRep >= 2 ? 0.58 : 0.78);
+    const repBoost4 = spotRep >= 2 ? 1.22 : 1.10;
+    const repBoost6 = spotRep >= 2 ? 1.25 : 1.12;
+    const repDropW  = spotRep >= 2 ? 0.80 : 0.90;
+    f4 *= repBoost4; f6 *= repBoost6; fw *= repDropW; fdTac *= (spotRep >= 2 ? 0.85 : 0.93);
   }
-  if (rawAx <= -0.16 && it !== "def" && it !== "leave") {
+  if (rawAx <= -0.16 && it !== "def" && it !== "leave" && del !== "york" && del !== "bounce" && ayCur >= 0.15 && ayCur < 0.62) { /* v551: toe-crushers and bouncers at the body are not a gift */
     // Bowling on the pads / down leg is a natural gift for leg-side & straight strokes, and spamming leg line gets punished hard!
     if (isLegStroke || shot === "loft" || shot === "sdrive" || shot === "scoop" || shot === "ramp") {
-      const padBoost4 = legLineRep >= 3 ? 1.85 : legLineRep >= 2 ? 1.62 : legLineRep === 1 ? 1.36 : 1.18;
-      const padBoost6 = legLineRep >= 3 ? 1.95 : legLineRep >= 2 ? 1.70 : legLineRep === 1 ? 1.38 : 1.18;
-      const padDropW  = legLineRep >= 3 ? 0.38 : legLineRep >= 2 ? 0.48 : legLineRep === 1 ? 0.66 : 0.82;
-      f4 *= padBoost4; f6 *= padBoost6; fw *= padDropW; fdTac *= (legLineRep >= 2 ? 0.58 : 0.82);
+      const padBoost4 = legLineRep >= 2 ? 1.35 : legLineRep === 1 ? 1.25 : 1.15;
+      const padBoost6 = legLineRep >= 2 ? 1.35 : legLineRep === 1 ? 1.25 : 1.15;
+      const padDropW  = legLineRep >= 2 ? 0.72 : legLineRep === 1 ? 0.80 : 0.88;
+      f4 *= padBoost4; f6 *= padBoost6; fw *= padDropW; fdTac *= (legLineRep >= 2 ? 0.80 : 0.90);
     }
   }
 
@@ -968,7 +986,7 @@ function tacMul(m, inn, bat, ln3, eff) {
       const sameSh = prev.shot === shot;
       // 16-deg sector cone catches true spam without punishing legitimate driving when bowler feeds outside off
       const sameAng = curW != null && prev.wang != null && Math.abs(((curW - prev.wang) % 360 + 540) % 360 - 180) <= 16;
-      if ((isPremed && sameSh) || (sameSh && sameAng && spotRep === 0)) shRep++;
+      if ((isPremed && sameSh) || (sameSh && sameAng && spotRaw === 0)) shRep++;
       else break;
     }
     const last4B = bHist.slice(-4);
@@ -978,22 +996,23 @@ function tacMul(m, inn, bat, ln3, eff) {
       if (curW != null && prev.wang != null && Math.abs(((curW - prev.wang) % 360 + 540) % 360 - 180) <= 16) secRep++;
     }
     const exactShRep = shRep;
-    if (secRep >= 3 && it === "hard" && shRep < 2 && spotRep === 0) shRep = 2;
+    if (secRep >= 3 && it === "hard" && shRep < 2 && spotRaw === 0) shRep = 2;
     m.ch._batShRep = shRep;
     m.ch._batShExactRep = exactShRep;
     if (shRep >= 1) {
-      if (isPremed) {
-        f4 *= (shRep >= 2 ? 0.50 : 0.76);
-        f6 *= (shRep >= 2 ? 0.40 : 0.70);
-        fw *= (shRep >= 2 ? 1.72 : 1.30);
+      if (isPremed) { /* v551: the longer the streak, the more the bowler and captain have it read */
+        f4 *= (shRep >= 3 ? 0.42 : shRep >= 2 ? 0.50 : 0.76);
+        f6 *= (shRep >= 3 ? 0.32 : shRep >= 2 ? 0.40 : 0.70);
+        fw *= (shRep >= 3 ? 2.10 : shRep >= 2 ? 1.72 : 1.30);
         fdTac *= (shRep >= 2 ? 1.25 : 1.12);
       } else if (shRep >= 2) {
-        f4 *= 0.76; f6 *= 0.72; fw *= 1.28; fdTac *= 1.10;
+        const k = shRep >= 4 ? 2 : shRep - 2; /* 3rd same shot, 4th, 5th+ */
+        f4 *= [0.76, 0.64, 0.55][k]; f6 *= [0.72, 0.60, 0.50][k]; fw *= [1.30, 1.60, 2.00][k]; fdTac *= [1.10, 1.16, 1.22][k];
       }
     }
     // Rolling 4-ball power/loft spam check (prevents human 1-0-1-0 alternating hard-swing exploit outside death overs)
     const isDeathOv = inn.so || inn.B >= TB(m, inn) * 0.80;
-    if (!isDeathOv && it === "hard" && loftWin >= 3 && spotRep === 0 && del !== "full") {
+    if (!isDeathOv && it === "hard" && loftWin >= 3 && spotRaw === 0 && del !== "full") {
       f4 *= 0.82; f6 *= 0.78; fw *= 1.24;
     }
     // New-Batter Premeditated Novelty Sight-In Rule: trying a scoop/ramp/reverse-sweep on ball 1-2 carries extra risk
@@ -1014,10 +1033,10 @@ function tacMul(m, inn, bat, ln3, eff) {
     const effFt = (shot === "charge" && !(m.ch && m.ch.foot)) ? 2 : (m.ch && m.ch.foot) || 0;
     const ayFt = m.ch && m.ch.ay != null && isFinite(m.ch.ay) ? fwAy(+m.ch.ay, effFt, isSp) : null; /* v363/v528: charge enforces step-out footwork */
     const zTac = del === "full" ? "ft" : ayFt != null ? (isSp ? (ayFt < 0.16 ? "york" : ayFt < 0.30 ? "full" : ayFt < 0.44 ? "good" : "short") : lenZone(ayFt)) : null;
-    const lv = Math.min(shotLevel(shot, del, zTac, ln3, isSp, shotProf(bat), chkAx, rawAx), footCap(effFt, m.ch && m.ch.ay != null ? +m.ch.ay : null, isSp)), fm = FITMUL[lv] || FITMUL[1];
+    const lv = Math.min(shotLevel(shot, del, zTac, ln3, isSp, shotProf(bat), chkAx, rawAx), footCap(effFt, m.ch && m.ch.ay != null ? +m.ch.ay : null, isSp)), fm = FITMUL[lv] || FITMUL[1]; if (m.ch) m.ch._fit = lv;
     if (lv >= 2) fdTac *= 0.86;
     const starBoost = clamp((bSk - 82) * 0.015 + Math.max(0, skDiff) * 0.06, -0.08, 0.28);
-    const highCeil = isShortBall || spotRep >= 2 || legLineRep >= 2;
+    const highCeil = isShortBall || spotRep >= 2;
     const maxF4 = (highCeil ? 1.85 : 1.38) + starBoost, maxF6 = (highCeil ? 1.95 : 1.40) + starBoost;
     f4 = clT(f4, .18, maxF4) * fm[0]; f6 = clT(f6, .04, maxF6) * fm[1]; fw = clT(fw, .62, 2.45) * fm[2];
     /* v401 Field-Plan Synergy: reward smart captaincy matching delivery plan to fielders */
@@ -1036,7 +1055,7 @@ function tacMul(m, inn, bat, ln3, eff) {
     return [clT(f4, .10, (highCeil ? 1.95 : 1.45) + starBoost), clT(f6, .02, (highCeil ? 2.05 : 1.48) + starBoost), clT(fw, .75, 2.95), clT(fdTac, .58, 1.55)]; }
 }
 /* form: new batters are shaky, set batters dangerous; bowlers grow with wickets and wobble after an expensive over */
-const overRuns = inn => (inn.ov || []).reduce((a, x) => a + (x==="nb+1+W"?2:x==="nb+W"||x==="1+W"?1:x === "wd" || x === "nb" ? 1 : /^nb\+(\d+)$/.test(String(x)) ? 1 + (+RegExp.$1) : /^\d$/.test(String(x)) ? +x : 0), 0);
+const overRuns = inn => (inn.ov || []).reduce((a, x) => a + (x==="nb+1+W"||x==="2+W"?2:x==="nb+W"||x==="1+W"?1:x === "wd" || x === "nb" ? 1 : /^nb\+(\d+)$/.test(String(x)) ? 1 + (+RegExp.$1) : /^\d$/.test(String(x)) ? +x : 0), 0);
 function batForm(inn, i) { const B = inn.bt[i]; if (!B) return 0; return B.b < 3 ? (inn.B >= (inn.so ? 0 : inn.tb80 || 1e9) ? -1 : -4) : Math.min(4, (B.b - 3) * .4) + (B.r >= 30 ? 1 : 0); }
 function bowlForm(inn, i) { const W = inn.bw[i]; if (!W) return 0; const or = overRuns(inn); const eco = W.b >= 6 ? (W.r * 6 / W.b) : 0; const prevPen = eco >= 13 ? 2 : eco >= 10.5 ? 1 : 0; return Math.min(4, W.w * 2) - Math.max(prevPen, or >= 16 ? 3 : or >= 10 ? 1.5 : 0); }
 const XTRA = { york: .028, bounce: .034, good: .012, slow: .016, wide: .075, stock: .010, flight: .015, arm: .012, googly: .022 }; // realistic IPL extra rates
@@ -1084,6 +1103,7 @@ function effBowlRating(m, inn, bowl) {
 const pwl = (x, pts) => { /* smooth piecewise-linear lookup: pts = [[x0, y0], [x1, y1], ...] */ if (x <= pts[0][0]) return pts[0][1]; for (let k = 1; k < pts.length; k++) if (x <= pts[k][0]) { const a = pts[k - 1], b = pts[k]; return a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0]); } return pts[pts.length - 1][1]; };
 /* would this ball count as repeating the same spot / same variation-length (the anti-spam rule in ballProbs)? */
 function spamRiskOf(inn, bow, ax, ay, vt, del) {
+  if (del === "york" || ay < 0.15 || ay >= 0.32 || Math.abs(ax) > 0.45) return false; /* v551: repeating a yorker or a good/hard length is good bowling */
   const h = (inn.spotHist && inn.spotHist[bow]) || []; let rep = 0, vw = 0;
   for (let k = h.length - 1; k >= 0; k--) { const p = h[k]; if (!p) break; const sv = (p.vtype || p.del) === vt;
     if (sv && Math.abs(ax - p.ax) <= 0.22 && Math.abs(ay - p.ay) <= 0.18) rep++; else break; }
@@ -1191,10 +1211,13 @@ function ballProbs(m, inn, bat, bowl, intent, del, eff, ln) {
   }
   const fd = dm[3] * mu[3] * fm[3] * RM.a[3], run = Math.max(.58, Math.min(1.30, 1 + .18 * d)) * (m._s1 || 1) * (isTacShort && intent !== "def" && rawBsk >= 75 ? 0.76 : 1);
   const badShotRisk = !!(m.tac && m.ch && (m.ch._crossEdge || (m.ch._batShRep && m.ch._batShRep >= 2)));
-  const wCap = (m.tac && m.ch && m.ch.pwr === "neu") ? (badShotRisk ? .20 : rawBsk < 68 ? .135 : .092) : ({ def: .028, neu: .062, agg: (badShotRisk ? .20 : .125), hard: (rawBsk < 68 ? .24 : badShotRisk ? .22 : .155) }[intent] || .4);
+  const streakCap = m.tac && m.ch && m.ch._batShRep >= 3 ? (m.ch._batShRep >= 4 ? 1.45 : 1.2) : 1; /* v551: long streaks lift the wicket cap */
+  const wCap = streakCap * ((m.tac && m.ch && m.ch.pwr === "neu") ? (badShotRisk ? .20 : rawBsk < 68 ? .135 : .092) : ({ def: .028, neu: .062, agg: (badShotRisk ? .20 : .125), hard: (rawBsk < 68 ? .24 : badShotRisk ? .22 : .155) }[intent] || .4));
   const b6Eff = (isTacShort && intent === "agg" && m.ch && m.ch.pwr === "neu" && rawBsk >= 78) ? 0.075 : b[6];
   const p = { 4: b[4] * f4, 6: b6Eff * f6, w: Math.min(wCap, b.w * fw), 1: b[1] * run * fm[4], 2: b[2] * run * fm[5], 3: b[3] * run };
   p.d = Math.max(.06, b.d * fd);
+  if (m.tac && m.ch && m.ch._gapRun && intent !== "def") { const g = m.ch._gapRun, o = p[1] + p[2] + p[3]; p[1] *= g[0]; p[2] *= g[1]; p[3] *= g[2]; p.d += Math.max(0, o - p[1] - p[2] - p[3]); } /* stopped runs become dots; boundary and wicket odds unchanged */
+  try { cApply(m, inn, p); } catch (e) { } /* v552 coach plans */ /* v551: aimed straight at a fielder */
   if (m.venue && m.venue.six && m.venue.six !== 1) { const v = m.venue.six; p[6] *= v; p[4] *= 1 + (1 - v) * .5; } // ground size: Chinnaswamy's short boundaries vs Jaipur's big ones
   /* v342: new-batter 3-ball settle curve (non-death) + exposed_stumps yorker six cap */
   const batRec = inn.bt && inn.bt[bat];
@@ -1247,7 +1270,7 @@ function ballProbs(m, inn, bat, bowl, intent, del, eff, ln) {
     { // v528: Apply clean-read boundary conversion BEFORE IPL per-ball ceilings so ceilings hold realistically!
       const pw0 = m.ch.pwr, bad = fitLv < 0 ? 2 : fitLv === 0 ? 1 : 0;
       if (bad === 0 && !badShotRisk) {
-        const rrrH = (m.cur === 1 && inn.B < TB(m, inn)) ? ((m.inn[0].R + 1 - inn.R) * 6 / Math.max(1, TB(m, inn) - inn.B)) : 0;
+        const rrrH = (m.cur === 1 && inn.B < TB(m, inn)) ? (((m.tgt || m.inn[0].R + 1) - inn.R) * 6 / Math.max(1, TB(m, inn) - inn.B)) : 0;
         const chaseBoost = rrrH >= 9.5 ? 1.08 : 1.0;
         if (pw0 === "hard") { p[6] *= 1.32 * chaseBoost; p[4] *= 1.24; p.d *= 0.80; }
         else if (pw0 === "neu") { p[4] *= 1.65; p[6] *= 1.15; p.d *= 0.78; }
@@ -1303,9 +1326,41 @@ function ballProbs(m, inn, bat, bowl, intent, del, eff, ln) {
     let t = 0; for (const k in p) t += p[k];
     if (cap < 1 && t > 0 && p.w / t > cap) p.w = cap * (t - p.w) / (1 - cap);
   }
+  if (m.tac && !m.od && !m.fc && !m.nets) { /* v573 bat-ball balance (Pro Tactics only - Classic already scores like the IPL): calibrated to real IPL / short-format scoring by phase */
+    const short = m.ov <= 10, tb = TB(m, inn), ph = inn.so ? 2 : inn.B >= tb * (short ? .7 : .8) ? 2 : inn.B < tb * (short ? .3 : .3) ? 0 : 1;
+    const K = (short ? BAL573[10] : BAL573[20])[ph];
+    p[4] *= K[0]; p[6] *= K[1]; p.w *= K[2]; p.d *= K[3];
+    if (m.ch && m.ch._h600 && intent !== "def") { /* v600: a person sees where the ball lands and picks a matching shot every time, which the computer does not: on Normal that made 13-15 an over against the computer's 9-10 */
+      const H = HUM600[m.lvl] || HUM600.normal, big = m.ch.pwr === "hard" ? 1 : .7; /* the big swing carries the full correction, a ground shot about half */
+      const T6 = TIME602[m.ch.tm]; if (T6) { p[4] *= T6[0]; p[6] *= T6[1]; p.w *= T6[2]; p.d *= T6[3]; }
+      p[4] *= 1 - (1 - H[0]) * big; p[6] *= H[1]; p.w *= 1 + (H[2] - 1) * big; p.d *= 1 + (H[3] - 1) * big;
+    }
+  }
   if (m.od && !m.fc) { p[4] *= OD_K[0]; p[6] *= OD_K[1]; p.d *= OD_K[2]; p.w *= OD_K[3]; } /* v317 one-day: 50 overs to build an innings */
   if (m.fc) { p[4] *= FC_K[0]; p[6] *= FC_K[1]; p[1] *= FC_K[2]; p[2] *= FC_K[2]; p[3] *= FC_K[2]; p.d *= FC_K[3]; } /* v317 first-class: patient cricket — fewer boundaries, more dots */
   return p;
+}
+
+/* v602 batting timing: fours, sixes, wickets, dots. "good" and "not timed" change nothing */
+const TIME602 = { p: [1.22, 1.28, .70, .84], e: [.74, .62, 1.28, 1.14], l: [.74, .62, 1.28, 1.14] };
+
+/* ---------- rain and the DLS target (v602) ----------
+   Under cloud it can rain once while the second side is chasing. Overs are lost and the target is worked out again from the
+   published Duckworth-Lewis Standard Edition table: how much of their overs-and-wickets "resources" the chasing side lost. */
+const DL602 = [[1, 3.6, 3.6, 3.5, 3.4, 2.5], [5, 17.2, 16.8, 15.4, 12.5, 4.6], [10, 32.1, 30.8, 26.1, 17.9, 4.7], [20, 56.6, 52.4, 38.6, 21.2, 4.7], [25, 66.5, 60.5, 42.2, 21.6, 4.7], [30, 75.1, 67.3, 44.7, 21.8, 4.7], [40, 89.3, 77.8, 47.6, 22, 4.7], [50, 100, 85.1, 49, 22, 4.7]], DLW = [0, 2, 5, 7, 9];
+function dlRes(ov, w) {
+  if (ov <= 0 || w >= 10) return 0; w = clamp(w, 0, 9); let c = 0; while (c < 3 && DLW[c + 1] < w) c++; const f = (w - DLW[c]) / (DLW[c + 1] - DLW[c]), at = q => q[c + 1] + (q[c + 2] - q[c + 1]) * f;
+  let a = [0, 0, 0, 0, 0, 0]; for (const b of DL602) { if (ov <= b[0]) return at(a) + (at(b) - at(a)) * (ov - a[0]) / (b[0] - a[0]); a = b; } return at(a);
+}
+function rainStop(m, inn) {
+  if (m.cur !== 1 || m.rain || m.fc || m.od || m.nets || m.so || m.fast || m.isShowcase || m.cr || !(m.ov >= 5) || !m.tgt || !m.aiT || (m.aiT[m.a] && m.aiT[m.b]) || /final/i.test(m.label || "")) return;
+  if (m._rr == null) m._rr = process.env.RAIN_TEST || (m.cloud && rnd() < .35) ? Math.max(1, Math.round(m.ov * (.25 + rnd() * .3))) : 0;
+  const done = Math.floor(inn.B / 6), left = m.ov - done; if (!m._rr || done !== m._rr) return;
+  const lost = Math.min(left - 2, m.ov <= 6 ? 1 : m.ov <= 12 ? 2 : 3 + Math.floor(rnd() * 3)); if (lost < 1) return;
+  const S = m.tgt - 1, R1 = dlRes(m.ov, 0), R2 = R1 - (dlRes(left, inn.W) - dlRes(left - lost, inn.W)), tgt = Math.floor(S * R2 / R1) + 1;
+  if (tgt - inn.R < 6) return; /* the chase is nearly done: the shower stays away */
+  m.rain = { at: inn.B, lost, ov0: m.ov, tgt0: m.tgt, ov: m.ov - lost, tgt }; m.ov -= lost; m.tgt = tgt;
+  say(m, `🌧️ Rain stops play! ${lost} over${lost === 1 ? " is" : "s are"} lost. New target by DLS: ${tgt} in ${m.ov} overs. ${inn.bat} need ${tgt - inn.R} from ${m.ov * 6 - inn.B} balls.`, "info");
 }
 
 /* ---------- match lifecycle ---------- */
@@ -1333,7 +1388,7 @@ const NEUTRAL = ["KKR", "MI", "DC", "CSK", "RCB", "SRH", "RR", "PBKS", "LSG"];
 const isKO = label => /Final|Qualifier|Eliminator|Semi|Quarter/i.test(label || "");
 const venueFor = (a, label, b) => { let k; if (isKO(label)) k = (a === "GT" || b === "GT") ? (NEUTRAL.find(x => x !== a && x !== b) || "KKR") : "GT"; else k = VENUES[a] ? a : "GT"; return { k, ...VENUES[k] }; };
 /* v405: HOME TEAM CHOOSES THE PITCH (league games only, before the toss): one of the three surfaces its ground can produce. */
-const pitchOpts = m => { const v = m && m.venue && VENUES[m.venue.k]; return v ? Object.keys(v.p).sort((x, y) => v.p[y] - v.p[x]).slice(0, 3) : []; };
+const pitchOpts = m => { const v = m && m.venue && VENUES[m.venue.k]; if (!v) return []; const o = Object.keys(v.p).sort((x, y) => v.p[y] - v.p[x]).slice(0, 3); return o.includes("bal") ? o : o.concat("bal"); }; /* v607: a sporting pitch (fair for bat and ball) can always be chosen */
 function setPitch(m, p) {
   m.pitch = p; m.cloud = p !== "flat" && m.cloud;
   if (Array.isArray(m.com) && m.venue) {
@@ -1367,7 +1422,7 @@ function createMatch(id, a, b, ov, bs, xiA, xiB, now, label, sqA, sqB, fast, ski
   const venue = venueFor(a, label, b), pitch = pickW(venue.p), dew = rnd() < venue.dew, cloud = pitch !== "flat" && rnd() < .22;
   return { id, a, b, ov, bs, label: label || "", xi: { [a]: xiA.slice(), [b]: xiB.slice() }, bench, imp: {}, so: 0, fast: !!fast, sk: skill ? 1 : 0, ph: "toss", need: "call", dl: now + 12000, ch: {}, toss: {}, inn: [], cur: 0, com: [{ t: `🏟️ ${venue.n}, ${venue.c}. Pitch report: ${PITCH[pitch]}.${dew ? " 💧 Dew expected later — spinners will find it hard in the second innings." : ""}${cloud ? " ☁️ Overcast skies — the new ball will swing more, and for longer." : ""}`, k: "info" }], last: null, res: null, n: 0, pitch, dew, cloud, venue: { k: venue.k, n: venue.n, c: venue.c, r: venue.r, six: venue.six, soil: venue.soil || "alluvial" } };
 }
-const quota = m => m.nets || m.fc ? 99 : m.cur >= 2 ? 1 : Math.max(1, Math.ceil(m.ov / 5)); /* nets: bowl as many overs as you like */
+const quota = m => m.nets || m.fc ? 99 : m.cur >= 2 ? 1 : Math.max(1, Math.ceil((m.rain ? m.rain.ov0 : m.ov) / 5)); /* nets: bowl as many overs as you like */
 const chase = m => m.fc ? m.cur === 3 : m.cur % 2 === 1;
 const canImpact = (m, team) => !m.nets && !m.fc && m.cur < 2 && !m.imp[team] && (m.bench[team] || []).length > 0;
 const osOK = (m, team) => i => !isOS(i) || m.xi[team].filter(isOS).length < 4; // IPL: an overseas Impact Player only if the XI has fewer than 4 overseas (with 4, the sub must be Indian)
@@ -1533,7 +1588,7 @@ function aiIntent(m, inn) { if (m.fc) return fcIntent(m, inn); const sty = STYT(
         if (!acBatExplicit && m.ov <= 10 && pickI === "def" && inn.W < 7 && batSkill(inn.st) >= 55 && rnd() < 0.78) {
           pickI = inn.B >= TB(m, inn) * .8 ? "agg" : "neu";
         }
-        if (m._acTrace) m._acTrace.push({ t: "bat", x: r.x, probs: r.probs, pick: pickI, team: inn.bat });
+        if (m._acTrace) m._acTrace.push({ t: "bat", tree:r.tree, x: r.x, probs: r.probs, pick: pickI, team: inn.bat });
         return pickI;
       }
     } catch (e) {}
@@ -1704,7 +1759,10 @@ function adapt(m, inn, w) {
   }
   return cut;
 }
+const tactical35=new WeakSet();
 function aiDelivery(m, inn) {
+  tactical35.delete(m);
+  AlphaCr?.commit35?.(m,inn,null);
   const bowl = inn.bow, balls = TB(m, inn), death = inn.B >= balls * .8, pp = inn.B < balls * .3, h = inn.dh[bowl] || [];
   let w = isSpin(bowl) ? { stock: 42, flight: 22, arm: 18, googly: 18 } : death ? { york: 16, slow: 34, wide: 12, good: 22, bounce: 16 } : pp ? { good: 52, bounce: 20, york: 10, slow: 12, wide: 6 } : { good: 42, slow: 24, bounce: 19, york: 9, wide: 6 }; /* v298: fewer yorkers at the death, more slower balls, wide yorkers and bumpers like real IPL quicks */
   if (h.length >= 2 && h[h.length - 1] === h[h.length - 2]) delete w[h[h.length - 1]];
@@ -1726,8 +1784,10 @@ function aiDelivery(m, inn) {
       const acOpts = Object.assign({ lookahead: !(m.acFast || m.fast) }, m.acOpts && m.acOpts[inn.bowl] ? m.acOpts[inn.bowl] : null);
       const r = AlphaCr.pickDelivery(_acApi, m, inn, acW, acOpts);
       if (r && r.pick) {
+        AlphaCr.commit35?.(m,inn,r);
+        if(r.tactic)tactical35.add(m);
         m.aiLine = r.line || "off";
-        if (m._acTrace) m._acTrace.push({ t: "bowl", x: r.x, probs: r.probs, lineProbs: r.lineProbs, line: m.aiLine, dels: r.dels, pick: r.pick, team: inn.bowl });
+        if (m._acTrace) m._acTrace.push({ t: "bowl", tree:r.tree, x: r.x, probs: r.probs, lineProbs: r.lineProbs, line: m.aiLine, dels: r.dels, pick: r.pick, team: inn.bowl });
         return r.pick;
       }
     } catch (e) {}
@@ -1785,8 +1845,70 @@ function aiDelivery(m, inn) {
 /* the captain looks at where the striker scores and moves one fielder from a quiet area to a gap he keeps finding (the new field must be legal) */
 const isFrontlineBowler = i => P[i] && (P[i][1] === "BOWL" || (P[i][1] === "AR" && (_BOWL_AR_SET.has(P[i][0]) || _GENUINE_BAT_BOWL.has(P[i][0])) && bowlSkill(i) >= 75));
 
-function aiTweakField(m, inn) {
-  const ph = phaseOf(m, inn), base = presetSpots(inn.fld, ph); inn.spots = base.slice(); inn.cust = base.slice();
+/* v620: the computer captain's starting fields: a spinner gets long-on, long-off, deep midwicket and a sweeper on the cover rope, a fast bowler gets third man and fine leg */
+const AIF620 = {
+  spin1: ["Long-off", "Long-on", "Deep midwicket", "Deep cover", "Slip", "Point", "Cover", "Midwicket", "Short fine leg"],
+  pace1: ["Third man", "Deep cover", "Long-on", "Deep square leg", "Point", "Cover", "Mid-off", "Midwicket", "Short fine leg"],
+  spin2: ["Long-off", "Long-on", "Deep midwicket", "Deep square leg", "Deep cover", "Slip", "Point", "Cover", "Short fine leg"],
+  pace2: ["Third man", "Deep cover", "Long-off", "Long-on", "Deep midwicket", "Point", "Cover", "Midwicket", "Short fine leg"]
+};
+function aiBase620(m, inn, ph) {
+  const b = presetSpots(inn.fld, ph), sp = inn.bow != null && isSpin(inn.bow);
+  if ((ph === 1 && inn.fld === "def") || (ph > 1 && inn.fld === "death")) { const x = AIF620[(sp ? "spin" : "pace") + (ph > 1 ? 2 : 1)].slice(); return spotsLegal(x, ph) ? b : x; }
+  if (ph === 0 && sp && b && b.includes("Gully") && !b.includes("Midwicket")) { const x = b.map(n => n === "Gully" ? "Midwicket" : n); if (!spotsLegal(x, ph)) return x; }
+  return b;
+}
+/* ---------- v620: the captain's fielding brain ----------
+   It takes the shots this batter is likely to play to this bowler (his real scoring areas, what he did today, where he keeps aiming), flies each ball with the same path the match uses,
+   notes which position reaches it and when, and looks for the nine places that give away the fewest runs and win the most catches. */
+const FB620 = { wk: 5.5, look: .55, n: 84 };
+let _slotXY = {};
+function slotMen620(inn, R) { // every position once, where the match really puts him
+  const fa = Math.round(fieldSubAvg(inn)), k = R + "|" + fa; if (_slotXY[k]) return _slotXY[k]; const names = Object.keys(SLOT_MAP), out = {}; let bow = null;
+  for (let i = 0; i < names.length; i += 9) { const nine = names.slice(i, i + 9); while (nine.length < 9) nine.push(names[nine.length]); const M9 = men615({ ...inn, spots: nine, fld: "bal" }, R); nine.forEach((n, j) => { out[n] = M9[j]; }); bow = M9[9]; }
+  if (Object.keys(_slotXY).length > 40) _slotXY = {}; return _slotXY[k] = { men: out, bow };
+}
+function balls620(m, inn, W, ph) { // [direction, speed, up, weight]
+  const L = [], bat = inn.st, sp = isSpin(inn.bow), K = PH615K, pw = clamp(1 + (ATT(bat).pw - 78) * .0022, .86, 1.05), tail = shotProf(bat).tail, loft = tail ? .2 : ph === 2 ? .5 : ph === 1 ? .36 : .34; let tot = 0; for (const g in W) tot += W[g];
+  const put = (a, w, lf) => { const b = back620(a), pq = [[1, .34], [.965, .42], [.83, .24]]; for (const [q, c] of pq) { if (lf > 0) L.push([a, K.hard * .955 * b * q * pw, q < .9 ? 41 : 31, w * c * lf]); if (lf < 1) L.push([a, K.neu * .955 * (.3 + .7 * b) * q, 2, w * c * (1 - lf)]); } };
+  const A = (inn.aimH || []).filter(x => x[3] === bat && inn.B - x[0] <= 30).slice(-8), B = (inn.aimH || []).filter(x => x[3] !== bat && inn.B - x[0] <= 12).slice(-3); let sh = Math.min(.68, A.length * .11 + B.length * .04);
+  if (A.length + B.length) { let s = 0; const ws = A.map((x, i) => [x, 1 + i * .25]).concat(B.map(x => [x, .4])); for (const [, w] of ws) s += w; for (const [x, w] of ws) for (const d of [-9, 0, 9]) put((x[1] + d + 360) % 360, sh * w / s / 3, x[2] === "hard" ? .8 : .15); }
+  for (const g in W) { const [lo, hi] = REG[g]; for (const t of [.12, .5, .88]) put(lo + (hi - lo) * t, (1 - sh) * W[g] / tot / 3, g === "third" ? 0 : g === "fine" ? loft * .5 : loft); }
+  return L;
+}
+function solveField620(m, inn, ph, W, starts, maxMoves, gain) {
+  const R = m.venue && m.venue.r > 50 ? m.venue.r : 68, { men, bow } = slotMen620(inn, R), names = Object.keys(SLOT_MAP), spin9 = isSpin(inn.bow), all = names.concat("_b"), balls = balls620(m, inn, W, ph), T = []; // T[ball] = { slot: [time, chance, value], none }
+  for (const [a, v0, up, w] of balls) {
+    const t = a * Math.PI / 180, dx = Math.sin(t), dz = -Math.cos(t), e = up * Math.PI / 180; let vh = v0 * Math.cos(e), vy = v0 * Math.sin(e), air = up > 6, first = air, h = air ? .8 : 0, d = 0, time = 0, end = 4; const dt = .06, got = {};
+    while (time < 9) {
+      time += dt; if (air) { const v = Math.hypot(vh, vy); vh -= PH615.drag * v * vh * dt; vy -= (PH615.grav + PH615.drag * v * vy) * dt; h += vy * dt; if (h <= 0) { h = 0; first = false; vh *= up > 20 ? .55 : .82; vy = -vy * .35; if (vy < 1.2) air = false; } } else vh -= (1.7 + .0048 * vh * vh) * dt;
+      if (vh <= .3) { end = 2; break; } d += vh * dt; const x = dx * d, z = dz * d; if (Math.hypot(x, z - 10) >= R) { end = first && h > .4 ? 6 : 4; break; }
+      for (const n of all) { if (got[n]) continue; const f = n === "_b" ? bow : men[n], high = first && up > 6, gap = Math.hypot(f.x - x, f.z - z), can = Math.max(0, time - f.re - (high ? .25 : 0)) * f.v * (high ? PH615K.judge : 1), dive = first && h > .15 ? 1.1 : 1.3; if (gap > can + dive || h > (f.deep ? 2.5 : 2.3)) continue;
+        const hard = clamp((gap - can) / dive, 0, 1), rush = Math.max(0, vh - 17); if (high) got[n] = [time, clamp(.97 - hard * .42 - rush * .014 - (f.bow ? .18 : 0), .15, .97), -FB620.wk]; else got[n] = [time, clamp(1.02 - hard * .38 - rush * .021 - (f.bow ? .2 : 0), .12, .99), +(finish615({ x, z, T: time, f }).o === "d" ? 0 : finish615({ x, z, T: time, f }).o)]; }
+    }
+    T.push({ w, got, end });
+  }
+  const cost = sp => { let c = 0; for (const b of T) { const q = []; if (b.got._b) q.push(b.got._b); for (const n of sp) if (b.got[n]) q.push(b.got[n]); if (q.length > 1) q.sort((x, y) => x[0] - y[0]); let p = 1, v = 0; for (const g of q) { v += p * g[1] * g[2]; p *= 1 - g[1]; if (p < .02) break; } c += b.w * (v + p * b.end); } let odd = 0; if (ph > 0) for (const n of sp) odd += n === "Slip" ? (spin9 || ph < 2 ? .05 : .12) : n === "Gully" ? .035 : n === "Third man" && spin9 ? .07 : 0; return c + odd + FB620.look * fieldSpreadPen(sp); };
+  let out = null; const ov = Math.floor(inn.B / 6), keepSlip = !isSpin(inn.bow) && ov < 2, ok = sp => !spotsLegal(sp, ph) && (!keepSlip || sp.includes("Slip"));
+  for (const start of starts) { let cur9 = start.slice(), cc = cost(cur9); const c0 = cc, moves = [];
+  for (let k = 0; k < maxMoves; k++) { let best = null, bc = cc - gain; for (let i = 0; i < 9; i++) for (const n of names) { if (cur9.includes(n)) continue; const y = cur9.slice(); y[i] = n; if (!ok(y)) continue; const c = cost(y); if (c < bc) { bc = c; best = [y, cur9[i], n]; } } if (!best) break; cur9 = best[0]; cc = bc; moves.push([best[1], best[2]]); }
+  if (!out || cc < out.cost) out = { spots: cur9, cost: cc, from: c0, moves }; }
+  return out;
+}
+function brainOn620(m, inn) { return !!m.tac && !m.fc && !m.nets && m.lvl !== "easy" && !m.sim && !(m.hum && !m.hum[m.a] && !m.hum[m.b]) && inn && inn.st != null && inn.bow != null && !inn.so; }
+/* during the over: after each ball, one man may move if it clearly helps (at most two in an over) */
+function brainShift620(m, inn, ph) {
+  const seen = (inn.aimH || []).filter(x => x[3] === inn.st && inn.B - x[0] <= 30).length; if (!seen || inn._fb620 === inn.B || inn.shCnt >= 2) return false; inn._fb620 = inn.B;
+  const W = weights620(m, inn), z = solveField620(m, inn, ph, W, [inn.spots], 1, .10); if (!z.moves.length) return false; const [from, to] = z.moves[0];
+  inn.spots = z.spots; inn.fld = fldOfSpots(z.spots); inn.shCnt++; inn.fmv = { to, from, B: inn.B, why: "habit" }; say(m, `🧢 ${inn.bowl} captain has watched ${last(inn.st)}: ${from} moves to ${to}.`, "info"); return true;
+}
+function weights620(m, inn) { let W = null; const k = inn.spots, c = inn.cust, f = inn.memSaid; WCATCH620 = x => { W = x; }; try { aiTweakField(m, inn); } catch (e) {} WCATCH620 = null; inn.spots = k; inn.cust = c; inn.memSaid = f || inn.memSaid; return W || { ...REG_W[isSpin(inn.bow) ? "spin" : "good"], third: 5, point: 10, fine: 8 }; }
+let WCATCH620 = null;
+function aiTweakField(m, inn, shift36=false) {
+  const old36=inn.spots;
+  const trap36=_alphaCrWeightFor(m,inn.bowl)&&AlphaCr?.trap36?.(_acApi,m,inn);
+  const ph=phaseOf(m,inn),base=shift36?old36:aiBase620(m,inn,ph);
+  if(!base||spotsLegal(base,ph))return false;
   const b = m.lr && m.lr[inn.st];
   const sp = inn.bow != null && isSpin(inn.bow);
   const prof = inn.st != null ? shotProf(inn.st) : {};
@@ -1830,15 +1952,30 @@ function aiTweakField(m, inn) {
       }
     }
   } catch (e) {}
-  const score = spArr => { const r = fieldRead(spotsToF(spArr, inn.fld), W); return r.open - r.cov * .65 + fieldSpreadPen(spArr); }; /* v521 */
+  if(trap36?.hot)W[trap36.hot]+=38;
+  if(trap36?.delivery)W[trap36.zone]+=34;
+  if (WCATCH620) { WCATCH620(W); return false; }
+  if (!shift36 && brainOn620(m, inn)) { // v620: full search from the best ready-made fields
+    try {
+      let z = null; const S = [base, aiBase620(m, { ...inn, fld: ph ? "def" : "bal" }, ph), presetSpots("att", ph)]; if (ph) S.push(AIF620[(sp ? "spin" : "pace") + "2"]);
+      const S9 = S.filter(st => st && !spotsLegal(st, ph)); if (S9.length) z = solveField620(m, inn, ph, W, S9, 7, .012);
+      if (z && !spotsLegal(z.spots, ph)) { inn.cust = base.slice(); inn.spots = z.spots; return true; }
+    } catch (e) { if (!aiTweakField.e) { aiTweakField.e = 1; console.error("field brain", e && e.stack); } }
+  }
+  const score=spArr=>{
+    const F=spotsToF(spArr,inn.fld),r=fieldRead(F,W);
+    const open=trap36?.zone&&!F.some(([a,d])=>d>.6&&inReg(a,...REG[trap36.zone]));
+    return r.open-r.cov*.65+fieldSpreadPen(spArr)+(open?.13:0);
+  };
   let curSpots = base.slice(), curSc = score(curSpots);
   // Perform up to 2 greedy legal fielder swaps to plug the striker's strongest scoring zones
-  for (let pass = 0; pass < 2; pass++) {
+  for (let pass = 0; pass < (shift36?1:2); pass++) {
     let best = null;
     for (let i = 0; i < 9; i++) {
       if (curSpots[i] === "Slip" && ph === 0 && !sp) continue; // keep slip in PP for pacers
       for (const n of Object.keys(SLOT_MAP)) {
         if (curSpots.includes(n)) continue;
+        if (n === "Gully" && (sp || ph > 0)) continue; if (sp && n === "Third man" && (W.third || 0) < .2 * Object.values(W).reduce((a, x) => a + x, 0)) continue; /* v620: no gully or deep third man for a spinner, unless this batter really scores there */
         const isDeepOld = (SLOT_MAP[curSpots[i]] ? SLOT_MAP[curSpots[i]][1] : 0) > .6;
         const isDeepNew = (SLOT_MAP[n] ? SLOT_MAP[n][1] : 0) > .6;
         if (isDeepOld !== isDeepNew) continue;
@@ -1850,7 +1987,10 @@ function aiTweakField(m, inn) {
     }
     if (best) curSpots = best; else break;
   }
-  inn.spots = curSpots;
+  if(shift36&&curSpots.every((v,i)=>v===old36[i]))return false;
+  if(spotsLegal(curSpots,ph))return false;
+  if(!shift36||!inn.cust)inn.cust=base.slice();
+  inn.spots=curSpots;return true;
 }
 
 const hardLv = (m, t) => (m.lvl === "hard" || m.lvl === "legend" || process.env.AI_HARDLV === "1") && !!(m.aiT && m.aiT[t]) || STYT(m, t) === "hPro";
@@ -2203,19 +2343,27 @@ function startInnings(m, k, now) {
     : k%2===0 ? `⚡ SUPER OVER! ${batT} bat first: one over, two wickets.` : `${batT} need ${m.tgt} from the Super Over to win!`, "info");
   ask(m, "open", now, 15000);
 }
-function ask(m, need, now, ms) { m.br = 0; if (m.sp > 1 && (need === "pause" || need === "brk")) ms /= m.sp; /* computer v computer at 2x / 3x */ m.need = need; m.at = now; m.dl = ms > 0 ? now + ms : 0; m.ch = {}; m.n++; }
+/* v606: changing the field never starts the clock again. Only if it is nearly over, one time for a ball, there are 6 seconds left to choose the ball. */
+function fldKeep(m) { if (!m.ch || m.ch.fldKept) return; const now = Date.now(); if (m.dl && m.dl < now + 6000) { m.dl = now + 6000; m.ch.fldKept = 1; } }
+/* v606: 10 seconds are enough to choose the next bowler (20 before the first ball of an innings); opening the field gives the field time once */
+const bowlerMs = (m, inn) => inn && inn.B === 0 ? 20000 : 10000;
+function ask(m, need, now, ms) { m.br = 0; m.br9 = undefined; if (m.sp > 1 && (need === "pause" || need === "brk")) ms /= m.sp; /* computer v computer at 2x / 3x */ m.need = need; m.at = now; m.dl = ms > 0 ? now + ms : 0; m.ch = {}; m.n++; }
 
 const PAUSE_MAX = 600000; // a pause holds for up to 10 minutes; nothing moves and nobody (people or AI) can act until it is resumed
-function submit(m, team, k, v, now) {
+const manualBat34=new WeakSet(),manualBowl34=new WeakSet();
+function submit(m, team, k, v, now, manual34=false) {
+  /* v619: the match was still held by this team's own pause (or while it reconnected) and the player already makes his choice: he is back, so it goes on. Every choice used to be refused without a word ("Who comes in?" stayed for ever) */
+  if (m.pz && manual34 && m.pz.by === team && !m.pz.to) { const d = now - m.pz.at; if (m.dl) m.dl += d; if (m.at) m.at += d; m.pz = null; m.pzq = 0; say(m, `▶ ${team} is back — match resumed.`, "info"); }
   if (m.pz) return false;
+  if (k === "brk") { if (m.need !== "brk" || (team !== m.a && team !== m.b)) return false; m.br9 = m.br9 || {}; m.br9[team] = Number(v) ? 1 : 0; if (Number(v) && !Object.values(m.br9).includes(0)) m.dl = Math.min(m.dl || now, now); return true; } /* v613: the break lasts until everybody is ready */
   if (k === "fldopen") {
     const I = cur(m); if (m.ph !== "inn" || !I || team !== I.bowl) return false;
-    if ((m.need === "ball" && (!m.ch || !m.ch.bowl)) || m.need === "bowl") {
+    if ((m.need === "ball" && (!m.ch || !m.ch.bowl)) || m.need === "bowl" || m.need === "bowler") {
       m.ch = m.ch || {};
       if (!m.ch.fldUsed) {
         m.ch.fldUsed = 1;
         m.ch.fldOpen = 1;
-        m.dl = now + (m.fs || 30) * 1000;
+        m.dl = Math.max(m.dl || 0, now + (m.fs || 30) * 1000);
         m.at = now;
       }
       return true;
@@ -2336,7 +2484,7 @@ function submit(m, team, k, v, now) {
     inn.bt = { [a]: { r: 0, b: 0, f: 0, s: 0, out: "", pos: 1 }, [b]: { r: 0, b: 0, f: 0, s: 0, out: "", pos: 2 } };
     inn.st = a; inn.ns = b; inn.yet = inn.xi.filter(x => x !== a && x !== b);
     say(m, `${nm(a)} and ${nm(b)} walk out to open for ${inn.bat}.`, "info");
-    ask(m, "bowler", now, Math.max(60, m.fs || (m.tac ? 30 : 45)) * 1000); return true;
+    ask(m, "bowler", now, bowlerMs(m, inn)); return true;
   }
   if (k === "bat") {
     const bo = v && typeof v === "object" ? v : { i: v }; v = Number(bo.i); if (team !== inn.bat) return false;
@@ -2369,7 +2517,7 @@ function submit(m, team, k, v, now) {
     if (team !== inn.bowl || !v || typeof v !== "object") return false;
     const kinds = isSpin(inn.bow) ? SK_SPIN : SK_PACE; let d = kinds.includes(v.d) ? v.d : kinds[0];
     if (SK_VAR[d]) { inn.vu = inn.vu || {}; const key = inn.bow + ":" + d; if ((inn.vu[key] || 0) >= SK_VAR[d]) d = kinds[0]; else inn.vu[key] = (inn.vu[key] || 0) + 1; }
-    doBowl(m, { d, vtype: v.vtype ? String(v.vtype) : d, x: clamp(Number(v.x) || 0, -1.4, 1.4), y: clamp(Number(v.y) || .45, 0, v.auto && (inn.bc || 0) >= 2 ? .56 : 1), auto: !!v.auto, acc: v.acc == null ? clamp(.74 + (bowlSkill(inn.bow) - 80) / 110 + (rnd() - .5) * .14, .4, .96) /* no meter: the bowler's own skill */ : clamp(Number(v.acc) || 0, 0, 1), pp: clamp(Number(v.pp == null ? .5 : v.pp), 0, 1), swd: v.swd === "in" || v.swd === "out" || v.swd === "seam" ? v.swd : null }, now); return true;
+    doBowl(m, { manual34:manual34&&!v.auto, d, vtype: v.vtype ? String(v.vtype) : d, x: clamp(Number(v.x) || 0, -1.4, 1.4), y: clamp(Number(v.y) || .45, 0, v.auto && (inn.bc || 0) >= 2 ? .56 : 1), auto: !!v.auto, acc: v.acc == null ? clamp(.74 + (bowlSkill(inn.bow) - 80) / 110 + (rnd() - .5) * .14, .4, .96) /* no meter: the bowler's own skill */ : clamp(Number(v.acc) || 0, 0, 1), pp: clamp(Number(v.pp == null ? .5 : v.pp), 0, 1), swd: v.swd === "in" || v.swd === "out" || v.swd === "seam" ? v.swd : null }, now); return true;
   }
   if (k === "hit") {
     if (team !== inn.bat || !v || typeof v !== "object") return false;
@@ -2381,17 +2529,18 @@ function submit(m, team, k, v, now) {
       loft = pw > .85 && (Math.abs(ang) <= 115 || tshot === "scoop" || (dir === "fine" && batShots(inn.st).ramp) || (dir === "third" && m.dv && m.dv.y >= .6));
     }
     const allowLoft = loft && (dir !== "fine" && dir !== "third" || tshot === "scoop" || (dir === "fine" && batShots(inn.st).ramp) || (dir === "third" && m.dv && m.dv.y >= .6));
-    resolveSkill(m, now, { leave: !!v.leave, ft: v.ft === "f" || v.ft === "b" ? v.ft : null, e: clamp(Number(v.e) || 0, -2000, 2000), dir, loft: allowLoft, pw, wang: ang, auto: !!v.auto, sw: !!v.sw, cc20:contact20(v), miss19:v.miss19===true, mv: clamp(Number(v.mv) || 0, -.5, .5), tshot }); return true;
+    resolveSkill(m, now, { manual34:manual34&&!v.auto, leave: !!v.leave, ft: v.ft === "f" || v.ft === "b" ? v.ft : null, e: clamp(Number(v.e) || 0, -2000, 2000), dir, loft: allowLoft, pw, wang: ang, auto: !!v.auto, sw: !!v.sw, cc20:contact20(v), miss19:v.miss19===true, mv: clamp(Number(v.mv) || 0, -.5, .5), tshot }); return true;
   }
   if (k === "ball") {
     const parts = String(v).split("@");
     let d0_val = parts[0]; const l0_val = parts[1]; let s0_val = parts[2]; const stc_val = Number(parts[3]) || 0;
     const BAT_MAP = { leave: "def", rot: "neu", def: "def", neu: "agg", agg: "agg", hard: "hard" };
-    if (d0_val === "hard" && !canSix(inn.st)) d0_val = "neu";
+    const weak617 = d0_val === "hard" && !canSix(inn.st); if (weak617) d0_val = "neu";
     if (team === inn.bat && BAT_MAP[d0_val] && !m.ch.bat) {
       const wang_raw = parts[4] != null && parts[4] !== "" ? Number(parts[4]) : NaN;
       const hasWang = isFinite(wang_raw);
       const wang = hasWang ? (((Math.round(wang_raw) % 360) + 360) % 360) : (m.ch.preWang != null ? m.ch.preWang : (inn.lastWang != null ? inn.lastWang : null));
+      if(manual34)manualBat34.add(m.ch);
       m.ch.prePwr = d0_val;
       m.ch.preStance = stc_val;
       m.ch.preFoot = footOf(parts[5]);
@@ -2401,6 +2550,8 @@ function submit(m, team, k, v, now) {
       if (m.tac && !m.ch.bowl) return true; /* pre-saved while waiting for bowler; will lock once bowler bowls */
       m.ch.pwr = d0_val;
       m.ch.foot = m.ch.preFoot || 0;
+      if (weak617) m.ch._weak = 1;
+      m.ch.tm = { p: "p", g: "g", e: "e", l: "l" }[parts[6]]; /* v602: how well the person timed it in the app (nothing sent = as before) */
       const bDel = m.ch.bowl || "good";
       const rawAx = m.ch.ax != null && isFinite(m.ch.ax) ? m.ch.ax : (m.ch.line === "off" ? 0.25 : m.ch.line === "leg" ? -0.22 : 0);
       const effAx = rawAx - stc_val * 0.85 + arrShift(m, inn.bow, m.ch && m.ch.ay);
@@ -2408,7 +2559,8 @@ function submit(m, team, k, v, now) {
       const spBow = isSpin(inn.bow);
       const ayF = fwAy(m.ch.ay, m.ch.foot, spBow);
       const zTac = (ayF != null && isFinite(ayF)) ? (spBow ? (ayF < 0.16 ? "york" : ayF < 0.30 ? "full" : ayF < 0.46 ? "good" : "short") : lenZone(ayF)) : null;
-      const sh = pickRealShot(inn.st, inn.bow, bDel, zTac, bLn, effAx, l0_val, d0_val, s0_val || "", wang);
+      let sh = pickRealShot(inn.st, inn.bow, bDel, zTac, bLn, effAx, l0_val, d0_val, s0_val || "", wang);
+      if (m.tac && wang != null && (sh === "def" || sh === "leave") && d0_val !== "def" && d0_val !== "leave") sh = wang >= 15 && wang < 156 ? "drive" : wang > 204 || wang < 15 ? "flick" : "sdrive"; // v617: an attacking drag never becomes a block
       m.ch.shot = sh;
       try { m.ch.rawShot = pickRealShot0(inn.st, inn.bow, bDel, zTac, bLn, effAx, l0_val, d0_val, s0_val || "", wang); } catch (e) { m.ch.rawShot = sh; } /* v298: judged on merit — the tidied shot is only for the animation */
       m.ch.wang = wang;
@@ -2475,6 +2627,7 @@ function submit(m, team, k, v, now) {
         else if (dPick === "googly" || dPick === "carrom") dPick = "bounce";
         else if (dPick === "arm") dPick = "slow";
       }
+      if(manual34)manualBowl34.add(m.ch);
       m.ch.bowl = dPick;
       m.ch.uiDel = d0_val;
       m.ch.vtype = d0_val;
@@ -2503,13 +2656,18 @@ function doCall(m, v, now) {
   const coin = rnd() < .5 ? "heads" : "tails", win = v === coin ? m.a : m.b;
   m.toss = { call: v, coin, win };
   say(m, `Toss: ${m.a} called ${v}, it's ${coin}. ${win} won the toss!`, "info");
-  ask(m, "dec", now, 12000);
+  ask(m, "dec", now, m.fast ? 12000 : 22000); /* v607: the coin goes up, lands and is shown first (about 9 s), then 13 s to choose */
 }
 function doDec(m, v, now) {
+  if (m.tossHold) return;
   m.toss.dec = v; m.first = v === "bat" ? m.toss.win : (m.toss.win === m.a ? m.b : m.a);
   say(m, `${m.toss.win} chose to ${v} first.`, "info");
+  if (!m.fast) { m.tossHold = now + 4200; m.dl = 0; return; } /* v596: everybody sees who won and what he chose before the team sheets open */
+  askXi(m, now);
+}
+function askXi(m, now) {
   /* v293: like the real IPL, both captains hand in their XI and Impact sub AFTER the toss */
-  m.ts = {}; say(m, "📋 Team sheets: both captains name their Playing XI and 5 substitutes now that they know who bats first — the Impact Player must come from those 5.", "info");
+  m.tossHold = 0; m.ts = {}; say(m, "📋 Team sheets: both captains name their Playing XI and 5 substitutes now that they know who bats first — the Impact Player must come from those 5.", "info");
   ask(m, "xi", now, m.fast ? 1 : 90000); /* v313: 90 s to hand in the team sheet */
 }
 function sheetFor(m, team) { /* v310 wrapper: a career match always picks the user's cricketer */
@@ -2606,8 +2764,8 @@ function setBowler(m, v, f, now, spots, isAuto) {
     }
   }
   inn.en = inn.en || {}; for (const b in inn.en) if (+b !== v) inn.en[b] = Math.min(1, inn.en[b] + .3); energy(inn, v); // rested bowlers recover
-  inn.ov = []; say(m, `${nm(v)} to bowl${inn.B ? "" : " the first over"} with a ${FNAME[inn.fld]}.`, "info");
-  if (!m.nets) for (const b of [inn.st, inn.ns]) { if (b == null) continue; const d = duelOf(b, v); if (d && d[0] >= 6 && d[2] >= 2 && !(inn.duSaid && inn.duSaid[b + "_" + v])) { (inn.duSaid = inn.duSaid || {})[b + "_" + v] = 1; say(m, `⚔️ ${nm(v)} vs ${nm(b)}: he's had him ${d[2]} times (${d[1]} runs off ${d[0]} balls).`, "info"); break; } } /* v370 */
+  inn.ov = []; say(m, `${nm(v)} to bowl${inn.B ? "" : " the first over"} with ${inn.fld === "att" || inn.fld === "ring" ? "an" : "a"} ${FNAME[inn.fld]}.`, "info");
+  if (!m.nets) for (const b of [inn.st, inn.ns]) { if (b == null) continue; const d = REAL_DUEL[b + "_" + v]; if (d && d[0] >= 12 && d[2] >= 2 && !(inn.duSaid && inn.duSaid[b + "_" + v])) { (inn.duSaid = inn.duSaid || {})[b + "_" + v] = 1; say(m, `⚔️ ${nm(v)} vs ${nm(b)}: he got him ${d[2]} times in the IPL (${d[1]} runs from ${d[0]} balls).`, "info"); break; } } /* v370 */
   nextBall(m, now, true);
 }
 function newBatter(m, v, now) {
@@ -2659,7 +2817,7 @@ function umpire(m, inn, res, bat, bowl, now) {
   const side = given === "out" ? inn.bat : inn.bowl; /* who can ask for a review */
   if (!(inn.rvs[side] > 0)) { res.ump = { d: given, side, none: 1 }; return; }
   res.ump = { d: given, side };
-  m.rvq = { side, truth, given, how, bat, bowl, marg: marginal ? 1 : 0, n: inn.B, until: now + 7000 };
+  m.rvq = { side, truth, given, how, bat, bowl, marg: marginal ? 1 : 0, n: inn.B, until: now + 18000 }; // v601: the 3D umpire needs time to answer first
   if (m.aiT[side]) { /* the computer's captain: usually right about its own howlers, sometimes gambles */
     const wrong = given !== truth, go = wrong ? rnd() < .75 : rnd() < .12;
     if (go) review(m, side, now, true); else m.rvq = null;
@@ -2676,6 +2834,29 @@ function setOut(m, inn, res, bat, bowl, out, how) {
     inn.st = bat; inn.wp = false; res.w = 0; res.r = 0; delete res.how; delete res.hk; res.kp = res.kp || 1; res.ang = 3;
   }
 }
+/* v601: a person batting may call for one more run while the ball is in the field. The state carries the chance, the app shows the button. */
+function offerRun(m, inn, res, bat, bowl) {
+  m.rnq = null; if (!m.aiT || m.aiT[inn.bat] || m.fast || m.so || m.nets || m.fc || res.w || res.x || res.ms || (res.r !== 1 && res.r !== 2) || inn.ns == null || inn.st == null) return;
+  const legs = ((STY(bat).rt || 55) + (STY(inn.st === bat ? inn.ns : inn.st).rt || 55)) / 2, p = clamp(.52 + rnd() * .42 + (legs - 60) * .004 - (res.r === 2 ? .16 : 0), .30, .95);
+  m.rnq = { side: inn.bat, n: inn.B, p: +p.toFixed(2), bat, bowl }; res.rnq = inn.bat; res.rp = m.rnq.p;
+}
+function runMore(m, side, now) {
+  const q = m.rnq, inn = cur(m), L = m.last; if (!q || !inn || !L || q.side !== side || inn.B !== q.n || m.need !== "pause" || L.w || L.x || now > m.dl) return false;
+  m.rnq = null; delete L.rnq; const B = inn.bt[q.bat], W = inn.bw[q.bowl]; if (!B || !W || inn.st == null || inn.ns == null) return false; const r = L.r;
+  if (rnd() < q.p) {
+    inn.R++; B.r++; W.r++; inn.ov[inn.ov.length - 1] = String(r + 1); [inn.st, inn.ns] = [inn.ns, inn.st]; L.r = r + 1; L.rn = { ok: 1 };
+    say(m, `🏃 ${last(q.bat)} calls for another and they make it! ${r + 1} runs.`, "");
+    if ((B.r === 50 || B.r === 100)) { L.ms = B.r; L.msn = last(q.bat); L.msr = B.r; say(m, B.r === 100 ? `💯 HUNDRED! ${nm(q.bat)} raises the bat — ${B.r} off ${B.b}!` : `🏏 FIFTY! ${nm(q.bat)} raises the bat — ${B.r} off ${B.b}.`, "b"); }
+    m.dl = Math.max(m.dl, now + 5500);
+  } else {
+    const f = pick(inn.bx.filter(i => i !== q.bowl)) || q.bowl, ht = `run out (${last(f)})`; if (inn.st === q.bat) inn.st = null; else { inn.ns = inn.st; inn.st = null; }
+    inn.W++; B.out = ht; inn.ov[inn.ov.length - 1] = r + "+W"; inn.fow.push(`${inn.R}-${inn.W} (${last(q.bat)}, ${Math.floor(inn.B / 6)}.${inn.B % 6})`); inn.wp = true; inn.hw = 0; Object.assign(L, { w: 1, how: ht, hk: "runout", rn: { ok: 0 } });
+    say(m, `🏃 They chance one more... OUT! ${nm(q.bat)} ${ht} ${B.r} (${B.b}).`, "w"); m.dl = Math.max(m.dl, now + 9500);
+  }
+  return true;
+}
+/* "no review, play on": the wait ends at once */
+function noReview(m, side, now) { const q = m.rvq; if (!q || q.side !== side || m.need !== "pause") return false; m.rvq = null; if (m.last) delete m.last.rvq; m.dl = Math.min(m.dl, now + (m.last && m.last.w ? 5200 : 1500)); return true; }
 /* a review: the side that lost the decision asks for DRS */
 function review(m, side, now, ai) {
   const q = m.rvq, inn = cur(m); if (!q || !inn || q.side !== side || inn.B !== q.n) return false;
@@ -2692,9 +2873,91 @@ function review(m, side, now, ai) {
     : `📺 DRS (${side}): the decision stands — ${q.given === "out" ? "OUT" : "NOT OUT"}. ${side} lose a review (${inn.rvs[side]} left).`;
   say(m, msg, r === "ov" && q.truth === "out" ? "w" : "info");
   if (tgt) { tgt.rvr = { side, r, d: r === "ov" ? q.truth : q.given, how: q.how, left: inn.rvs[side] }; delete tgt.rvq; }
-  if (!ai) m.dl = Math.max(m.dl, now + 3800);
+  if (!ai) m.dl = Math.max(m.dl, now + (m.introW ? 14500 : 3800));
   return true;
 }
+/* ---------- v615: a real ball path for the balls a person bats ----------
+   Timing gives the speed and the height off the bat. The ball then flies and rolls, and every fielder runs to it from where he stands.
+   Runs, fours, sixes and catches come from that. The ratings, the length and the choice of shot still count: they come in through 'ease'. */
+const PH615 = { grav: 9.81, drag: .0068, ring: 27.4 };
+const g615 = () => (rnd() + rnd() + rnd() + rnd() - 2) * 1.73; // about -2.5 .. 2.5, mostly small
+function men615(inn, R) {
+  const F = spotsToF(inn.spots, inn.fld), fa = fieldSubAvg(inn), run = clamp(6.1 + (fa.agi - 72) * .035, 5.2, 7.3), out = [];
+  for (const [a, k] of F) {
+    const t = a * Math.PI / 180, dx = Math.sin(t), dz = -Math.cos(t), b = -20 * dz, edge = (Math.sqrt(b * b - 4 * (100 - R * R)) - b) / 2; // the pitch centre is 10 m in front of the striker
+    let d;
+    if (k >= .75) d = edge - 4.5; else if (Math.abs(a) < 32 && k < .75) d = 15; else { let lo = 3, hi = 60; for (let i = 0; i < 18; i++) { const c = (lo + hi) / 2, x = dx * c, z = dz * c, q = clamp(z, 1, 19); if (Math.hypot(x, z - q) < PH615.ring - .6) lo = c; else hi = c; } d = lo; }
+    out.push({ x: dx * d, z: dz * d, v: run, re: k >= .75 ? .42 : .30, deep: k >= .75, a });
+  }
+  out.push({ x: .8, z: 17, v: run * .8, re: .75, bow: 1, a: 180 }); return out;
+}
+/** speed (m/s), up (degrees), wang (0 fine, 90 point, 180 straight, 270 square leg) */
+function path615(speed, up, wang, R, men) {
+  const t = wang * Math.PI / 180, dx = Math.sin(t), dz = -Math.cos(t), e = up * Math.PI / 180; let vh = speed * Math.cos(e), vy = speed * Math.sin(e), air = up > 6, first = air, h = air ? .8 : 0, d = 0, T = 0, top = h; const dt = .03, near = men.map(() => 9e9);
+  while (T < 14) {
+    T += dt;
+    if (air) { const v = Math.hypot(vh, vy); vh -= PH615.drag * v * vh * dt; vy -= (PH615.grav + PH615.drag * v * vy) * dt; h += vy * dt; top = Math.max(top, h); if (h <= 0) { h = 0; first = false; vh *= up > 20 ? .55 : .82; vy = -vy * .35; if (vy < 1.2) air = false; } }
+    else { vh -= (1.7 + .0048 * vh * vh) * dt; if (vh <= .3) { vh = 0; } }
+    d += Math.max(0, vh) * dt; const x = dx * d, z = dz * d;
+    if (Math.hypot(x, z - 10) >= R) return { o: first && h > .4 ? "6" : "4", T, d };
+    for (let i = 0; i < men.length; i++) {
+      const f = men[i], gap = Math.hypot(f.x - x, f.z - z), can = Math.max(0, T - f.re - (first && up > 6 ? .25 : 0)) * f.v * (first && up > 6 ? PH615K.judge : 1), dive = first && h > .15 ? 1.1 : 1.3; if (gap > can + dive || h > (f.deep ? 2.5 : 2.3) || f.gone) continue;
+      const hard = clamp((gap - can) / dive, 0, 1), rush = Math.max(0, vh - 17); // at full stretch, and how hard it comes
+      if (first && up > 6) { f.gone = 1; const c = clamp(.97 - hard * .42 - rush * .014 - (f.bow ? .18 : 0), .15, .97); if (rnd() < c) return { o: "w", T, d, f, a: wang }; const back = { x, z, T: T + 1.1, f, drop: 1 }; return finish615(back); }
+      const s = clamp(1.02 - hard * .38 - rush * .021 - (f.bow ? .2 : 0), .12, .99); if (rnd() < s) return finish615({ x, z, T, f }); f.gone = 1; vh *= .72; break; // it beats him, a little slower
+    }
+    if (vh === 0 && !air && T > 9) return finish615({ x, z, T: T + .5, f: men[0] });
+  }
+  return { o: "1", T, d };
+}
+function finish615(p) { // he throws to the nearer end; the batters run for as long as there is time
+  const far = Math.min(Math.hypot(p.x, p.z), Math.hypot(p.x, p.z - 20)), all = p.T + (p.f && p.f.deep ? 1.0 : .8) + far / 27, n = all >= 9.7 ? 3 : all >= 6.75 ? 2 : all >= 3.35 ? 1 : 0;
+  return { o: n ? String(n) : "d", T: p.T, d: Math.hypot(p.x, p.z), f: p.f, drop: p.drop, left: all };
+}
+function lineFirst615(m, inn, bat, bowl, eff) { // an off-side drive or cut at a ball on the legs cannot be played: this is the one time the direction changes, and it is settled before the ball is hit
+  const sp = isSpin(bowl), ln = m.ch.line === "leg" ? "leg" : m.ch.line === "st" ? "st" : "off", raw = m.ch.ax != null && isFinite(m.ch.ax) ? m.ch.ax : (ln === "leg" ? -.22 : ln === "off" ? .24 : 0), ax = raw - (Number(m.ch.stance) || 0) * .85 + arrShift(m, bowl, m.ch.ay);
+  const leg = ax < -.05 || (ln === "leg" && ax < .05), yk = !sp && (eff === "york" || (eff !== "full" && m.ch.ay != null && m.ch.ay < .18));
+  if (!(leg || (yk && ax < .08)) || !["drive", "cut", "late_cut", "upper_cut"].includes(m.ch.shot) || !(m.ch.wang < 162)) return;
+  m.ch.wang = yk && !leg ? 172 + Math.round(rnd() * 18) : 214 + Math.round(rnd() * 32); m.ch.wAim = m.ch.wang; m.ch.wErr = 0; m.ch._turned = 1;
+}
+/** one short, true line on why the ball did what it did */
+function why615(m, h, r, w, how) {
+  const tm = m.ch.tm, T = tm === "p" ? "Perfect timing" : tm === "e" ? "Too early" : tm === "l" ? "Too late" : tm === "g" ? "Good timing" : "", bad = tm === "e" || tm === "l", near = () => { const f = h.f; return f ? (f.bow ? "the bowler" : posName((f.a + 360) % 360, f.deep)) : "the fielder"; };
+  if (h.drop) return ""; if (m.ch._weak && !h.miss && r < 4 && !w) return `${last(m.inn[m.cur].st != null ? m.inn[m.cur].st : 0)} is no big hitter, so it stayed on the ground.`; if (m.ch._turned) return "That line was on the legs, so it had to go leg side."; if (m.ch._off620 && !h.miss && r < 6) return "That ball could not be hit where he aimed."; if (m.ch._rep620 >= 2 && r < 4) return "Same shot again, and they were waiting for it.";
+  if (h.miss) return w && (how === "caught" || how === "cb") ? `${bad ? T + ", and" : "Good ball, and"} it took the edge.` : bad ? `${T}, no bat on it.` : w ? "The ball beat the bat." : "Beaten by a good ball.";
+  if (w) return how === "caught" ? (bad ? `${T}, so it went up in the air.` : `${T ? T + ", but" : "Hit"} straight to ${near()}.`) : "";
+  if (r >= 6) return T && !bad ? `${T}, all the way.` : "Just enough on it."; if (r === 4) return T && !bad ? `${T}, through the gap.` : "Not timed, but it found the gap.";
+  if (!r) return bad ? `${T}, no power in it.` : `${T ? T + ", but" : "Hit"} straight to the fielder.`; return bad ? `${T}, so it lost its power.` : T ? `${T}, but a fielder cuts it off.` : "";
+}
+/* v620: where each shot can really go (0 behind the keeper, 90 point, 180 straight, 270 square leg). Aimed outside that, it goes to the nearest place the shot can reach */
+const DIR620 = { drive: [92, 168], sdrive: [145, 210], off_drive: [135, 185], on_drive: [175, 232], inside_out: [92, 165], loft: [125, 240], charge: [125, 245], punch: [80, 220], flick: [212, 335], midwicket: [212, 300], leg_glance: [300, 352], pull: [218, 330], hook: [235, 345], sweep: [235, 345], slog_sweep: [205, 315], heli: [190, 300], cut: [50, 122], late_cut: [8, 66], upper_cut: [12, 112], rsweep: [20, 110], ramp: [325, 395], scoop: [325, 395] };
+function dir620(m, inn) {
+  const r = DIR620[m.ch.shot]; if (!r || m.ch.wang == null || m.ch._turned) return; let w = ((Number(m.ch.wang) % 360) + 360) % 360; if (r[1] > 360 && w < 180) w += 360;
+  if (w >= r[0] - 6 && w <= r[1] + 6) return; const ad = (a, b) => Math.abs(((a - b) % 360 + 540) % 360 - 180), low = ad(w, r[0]) < ad(w, r[1]), by = Math.min(ad(w, r[0]), ad(w, r[1]));
+  w = low ? r[0] + rnd() * 10 : r[1] - rnd() * 10; m.ch.wang = Math.round(w) % 360; m.ch.wAim = m.ch.wang; m.ch.wErr = 0; if (by > 20) m.ch._off620 = 1;
+}
+/* v620: how hard each shot can be hit (a full straight hit = 1). A glance or a late cut only guides the ball, so it never carries like a straight six */
+const POW620 = { loft: 1, charge: 1, heli: 1, pull: 1, slog_sweep: .97, hook: .95, inside_out: .95, sdrive: .97, on_drive: .96, off_drive: .96, drive: .95, flick: .92, midwicket: .96, punch: .88, upper_cut: .84, cut: .87, sweep: .86, rsweep: .80, ramp: .80, scoop: .80, leg_glance: .72, late_cut: .66 };
+const FIT620 = { 2: 1, 1: .97, 0: .89, "-1": .78 };
+/* how far behind the wicket: full power in front of square, a deflection right behind the keeper */
+const back620 = w => { const a = Math.abs(((w % 360) + 540) % 360 - 180); return a >= 95 ? 1 : .62 + .38 * Math.max(0, a - 12) / 83; };
+/* the same aim again and again in the last 6 balls: the bowler and the captain are waiting for it */
+function same620(inn, w, bat) { const H = (inn.aimH || []).slice(0, -1).filter(x => inn.B - x[0] <= 7).slice(-6); let n = 0; for (const x of H) if (Math.abs(((w - x[1]) % 360 + 540) % 360 - 180) <= 20) n += x[3] === bat ? 1 : .6; return Math.max(0, n - 1); }
+function ball615(m, inn, bat, probs) {
+  const tm = m.ch.tm || "g", hard = m.ch.pwr === "hard", soft = m.ch.pwr === "rot"; let tot = 0; for (const k in probs) tot += probs[k];
+  const E = (probs[1] + 2 * probs[2] + 3 * (probs[3] || 0) + 4 * probs[4] + 6 * (probs[6] || 0)) / Math.max(1e-6, tot), W = probs.w / Math.max(1e-6, tot), ease = clamp((E - W * 5) / (hard ? 1.75 : 1.35), -.4, 1.6); // how good this shot, against this ball, by this man, is
+  const aim0 = inn.aimH && inn.aimH.length ? inn.aimH[inn.aimH.length - 1][1] : null, fit = m.ch._turned || m.ch._off620 ? Math.min(0, m.ch._fit != null ? m.ch._fit : 0) : m.ch._fit != null ? m.ch._fit : 1, rep = aim0 != null ? Math.min(4, same620(inn, aim0, bat)) : 0, risk = (fit >= 2 ? 1 : fit === 1 ? 1.05 : fit === 0 ? 1.45 : 2.2) * (1 + rep * .15); m.ch._rep620 = rep;
+  const beat = clamp(W * (hard ? .42 : .62) * ({ p: .25, g: .85, e: 1.5, l: 1.5 })[tm] * risk, 0, .3); if (rnd() < beat) return { o: "w", miss: 1 };
+  const air = clamp((.17 - ease * .09) * ({ p: .25, g: .8, e: 2, l: 2 })[tm] * risk, 0, .5); if (rnd() < air) return { o: "d", miss: 1 }; // beaten, no harm
+  const w0620 = m.ch.wang != null ? Number(m.ch.wang) : 180, K = PH615K, q = ({ p: 1, g: K.g, e: K.b, l: K.b })[tm], lvl = ({ easy: 1.03, hard: .982, legend: .965 })[m.lvl] || 1, spread = ({ p: .045, g: .065, e: .11, l: .11 })[tm];
+  const speed = (hard ? K.hard * (POW620[m.ch.shot] || .95) * back620(w0620) : (soft ? K.rot : K.neu) * (.3 + .7 * back620(w0620))) * (q + g615() * spread) * (1 + (ease - .8) * (hard ? K.eh : K.en)) * lvl * (hard ? clamp(1 + (ATT(bat).pw - 78) * .0022, .86, 1.05) : 1) * (hard ? 1 : .6 + .4 * (POW620[m.ch.shot] || .95)) * FIT620[fit] * (1 - rep * .025);
+  let up = hard ? (m.ch.shot === "late_cut" || m.ch.shot === "leg_glance" ? 4 : 31) + g615() * (({ p: 2, g: 6, e: 13, l: 13 })[tm] + rep * 2 + (fit < 1 ? 5 : 0)) : 1 + Math.max(0, g615() * ({ p: .8, g: 3.2, e: 6.5, l: 6.5 })[tm] - 1.5); if (hard && (tm === "e" || tm === "l")) up = clamp(up + (rnd() < .6 ? 16 : -14), 4, 74);
+  let w = m.ch.wang != null ? Number(m.ch.wang) : 180; const drift = tm === "e" ? 1 : tm === "l" ? -1 : 0; if (drift) { const by = 5 + rnd() * 11, w0 = w; w = (w + drift * by + 360) % 360; if (w0 >= 20 && w0 <= 165) w = clamp(w, 15, 172); else if (w0 >= 195 && w0 <= 340) w = clamp(w, 188, 345); m.ch.wang = Math.round(w); if (m.ch.wAim != null) m.ch.wErr = ((Math.round(w) - m.ch.wAim + 540) % 360) - 180; } // early goes to the leg side, late to the off side
+  const R = m.venue && m.venue.r > 50 ? m.venue.r : 68, men = men615(inn, R); if (rep > 0) for (const f of men) if (Math.abs(((f.a - w) % 360 + 540) % 360 - 180) <= 50) { f.re -= rep * .15; f.v *= 1 + rep * .03; } /* they are waiting for that shot */ const out = path615(speed, up, w, R, men);
+  out.sp = speed; out.up = up; if (out.o === "6" && !canSix(bat)) out.o = "4"; return out;
+}
+const PH615K = { hard: 37.4, neu: 31.8, rot: 17, g: .972, b: .82, judge: .38, eh: .12, en: .16 }; if (process.env.PH615) Object.assign(PH615K, JSON.parse(process.env.PH615));
+
 function resolveBall(m, now) {
   try { nbRec(m, cur(m)); } catch (e) { }
   const inn = cur(m);
@@ -2730,7 +2993,7 @@ function resolveBall(m, now) {
     m.ch.bat = (sh0 === "def" || sh0 === "leave") ? "def" : ({ rot: "neu", def: "def", leave: "def", neu: "agg", agg: "agg", hard: "hard" }[p0] || "agg");
     m.ch.side = w0 >= 15 && w0 < 156 ? "off" : (w0 > 204 || w0 < 15) ? "leg" : "any";
   }
-  if (m.tac && m.ch.foot && !m.ch._fwDone && m.ch.ay != null && isFinite(m.ch.ay) && inn.bow != null && P[inn.bow] && inn.st != null && m.ch.pwr !== "leave") {
+  if (m.tac && m.ch.foot && !(m.ch.tm && !m.ch.autoBat) && !m.ch._fwDone && m.ch.ay != null && isFinite(m.ch.ay) && inn.bow != null && P[inn.bow] && inn.st != null && m.ch.pwr !== "leave") {
     /* v363: commit your feet early and a good bowler can see it coming: down the track gets dragged shorter and wider, an early press forward
        gets the short one, hanging back gets it pitched right up. The better the bowler, the more often he spots it */
     m.ch._fwDone = 1; const spR = isSpin(inn.bow), ft = m.ch.foot, a0 = +m.ch.ay;
@@ -2746,6 +3009,7 @@ function resolveBall(m, now) {
       }
     }
   }
+  const before34={B:inn.B,dots:inn.dots,R:inn.R};
   let intent = m.ch.bat || "neu"; const bat = inn.st, bowl = inn.bow, del = m.ch.bowl || "good", stc = m.ch.stance || 0;
   if (bat == null || bowl == null || !P[bat] || !P[bowl]) {
     m.ch = {};
@@ -2758,7 +3022,7 @@ function resolveBall(m, now) {
     const origW = ((Number(m.ch.wang) % 360) + 360) % 360;
     m.ch.wAim = origW;
     const g = (rnd() + rnd() + rnd() - 1.5) * 1.35;
-    const err = clamp(g * aimSd(m, inn, bat, bowl, m.ch.pwr, del), -15, 15);
+    const err = clamp(g * aimSd(m, inn, bat, bowl, m.ch.pwr, del) * (m.ch.autoBat || m.ch.aiAim ? 1 : ({ p: .25, g: .55, e: 0, l: 0 })[m.ch.tm] ?? 1), -15, 15); // v617: perfect goes where you aimed; early and late have their own drift in ball615, never both
     let nw = ((Math.round(origW + err) % 360) + 360) % 360;
     if (origW >= 15 && origW <= 168) nw = clamp(nw, 15, 172);
     else if (origW >= 192 && origW <= 345) nw = clamp(nw, 188, 345);
@@ -2798,6 +3062,7 @@ function resolveBall(m, now) {
       if (rnd() < misreadP) m.ch._lenMisread = 1;
     }
   }
+  if (m.ch) m.ch._h600 = m.tac && !m.ch.autoBat && !m.ch.aiAim ? 1 : 0; /* v600: only the real ball of a real person, never the computer's own planning */
   const probs = ballProbs(m, inn, bat, bowl, intent, del, eff, ln), why = m._why || [];
   if (del === "york" && yorkExtra(m, inn, bowl) > 0) say(m, `${pre}: ${nm(bat)} has read the yorker coming.`, "info");
   else if (m.tac && m.ch && m.ch._spotRep >= 2) say(m, `${pre}: ${nm(bat)} was waiting on that exact spot from ${last(bowl)}!`, "info");
@@ -2824,16 +3089,19 @@ function resolveBall(m, now) {
   let res;
   const fh = !!inn.fh;
   const isBouncerBall = !isSpin(bowl) && (m.ch && m.ch.ay != null && isFinite(m.ch.ay) ? m.ch.ay >= 0.80 : del === "bounce"); // only a true bouncer (head-high zone) counts toward the 2-an-over limit
-  const forcedWd = wideAim(m, del);
+  // v616: a person who plays a shot at a ball he can reach gets to play it; only if he then misses can it be a wide. A ball that is hit is never a wide.
+  const swung616 = !!(m.tac && m.ch && m.ch._h600 && !m.fc && !m.od && m.ch.wang != null && m.ch.pwr !== "def" && m.ch.pwr !== "leave" && m.ch.shot !== "def" && m.ch.shot !== "leave" && intent !== "def"), reach616 = swung616 && !(m.ch.ax > 1.1 || m.ch.ax < -.62);
+  const forcedWd = wideAim(m, del) && !reach616;
   const _axAbs = m.ch && m.ch.ax != null && isFinite(m.ch.ax) ? Math.abs(m.ch.ax) : 0;
   const randExtra = m.tac
-    ? (!forcedWd && !isSpin(bowl) && ((del === "york" || del === "bounce") || _axAbs > 0.55) && rnd() < (XTRA[del] || 0.02) * 0.45 * (bowlSkill(bowl) > 85 ? .65 : 1))
+    ? (!forcedWd && !isSpin(bowl) && (del === "york" || del === "bounce") && rnd() < (XTRA[del] || 0.02) * 0.45 * (bowlSkill(bowl) > 85 ? .65 : 1))
     : (rnd() < XTRA[del] * (bowlSkill(bowl) > 85 ? .7 : 1));
-  if (isBouncerBall && !forcedWd && (inn.bc || 0) >= 2) {
+  const third617 = isBouncerBall && !forcedWd && (inn.bc || 0) >= 2, nb617 = swung616 && !forcedWd && (third617 || randExtra); // v617: a no-ball that you hit: your runs and one more, a free hit next, and only a run-out could get you out
+  if (third617 && !nb617) {
     inn.R += 1; inn.ex += 1; W.r += 1; inn.ov.push("nb"); res = { r: 1, x: "nb" }; inn.fh = true;
     m.ch._thirdBouncer = 1;
     say(m, `${pre}: That's a third short ball / bouncer this over (max 2 allowed) — called NO-BALL! One extra. 🆓 FREE HIT next ball!`, "x");
-  } else if (forcedWd || randExtra) { // way down the leg side (or wide outside off) or overstepped front-foot no-ball
+  } else if (!nb617 && (forcedWd || randExtra)) { // way down the leg side (or wide outside off) or overstepped front-foot no-ball
     const nb = !forcedWd && ((del === "york" || del === "bounce") || (del !== "wide" && rnd() < (isSpin(bowl) ? 0.18 : 0.30))); // a ball aimed far wide is a wide, never a no-ball
     if (!nb && !m.tac && m.ch) m.ch.ax = m.ch.line === "leg" ? -0.68 : 0.85;
     inn.R += 1; inn.ex += 1; W.r += 1; inn.ov.push(nb ? "nb" : "wd");
@@ -2874,19 +3142,20 @@ function resolveBall(m, now) {
       }
     }
   } else {
-    let o = pickW(probs), forceHow = null; const dn = (eff === "good" && !isSpin(bowl) && m.ch && m.ch.ay != null && m.ch.ay >= 0.18 && m.ch.ay < 0.34) ? "full length ball" : (eff === "bounce" && !isSpin(bowl) && m.ch && m.ch.ay != null && m.ch.ay < 0.76) ? "short of a length ball" : DNAME[eff];
+    const ph615 = m.tac && !m.fc && !m.od && m.ch._h600 && m.ch.pwr !== "def" && intent !== "def" && m.ch.shot !== "def" && m.ch.wang != null && global.__OLD615 !== true ? (lineFirst615(m, inn, bat, bowl, eff), dir620(m, inn), ball615(m, inn, bat, probs)) : null; m.ch._ph = ph615 || undefined;
+    let o = ph615 ? ph615.o : pickW(probs), forceHow = null; const dn = (eff === "good" && !isSpin(bowl) && m.ch && m.ch.ay != null && m.ch.ay >= 0.18 && m.ch.ay < 0.34) ? "full length ball" : (eff === "bounce" && !isSpin(bowl) && m.ch && m.ch.ay != null && m.ch.ay < 0.76) ? "short of a length ball" : DNAME[eff];
     if (m.ch && m.ch.pwr === "def" && o !== "w") o = "d";
-    if (chase(m) && (o === "1" || o === "2")) { const rpb = (m.tgt - inn.R) / Math.max(1, TB(m, inn) - inn.B); if (rpb > 1.4 && rnd() < .008) { o = "w"; forceHow = "runout"; } } // pushing for the extra run
-    if (o === "w" && !forceHow && chase(m) && intent === "hard" && rnd() < .05) forceHow = "runout";
+    if (!ph615 && chase(m) && (o === "1" || o === "2")) { const rpb = (m.tgt - inn.R) / Math.max(1, TB(m, inn) - inn.B); if (rpb > 1.4 && rnd() < .008) { o = "w"; forceHow = "runout"; } } // pushing for the extra run
+    if (!ph615 && o === "w" && !forceHow && chase(m) && intent === "hard" && rnd() < .05) forceHow = "runout";
     inn.fh = false; let fx = "";
-    if (fh && o === "w" && forceHow !== "runout") o = rnd() < .5 ? "d" : "1"; // free hit: only a run-out counts
+    if ((fh || nb617) && o === "w" && forceHow !== "runout") o = rnd() < .5 ? "d" : "1"; // free hit: only a run-out counts
     // T20 Wide Rule on missed swings: if a ball passes outside the leg-side or off-side wide tramline and the batter misses (dot ball), it is called a Wide!
     const rawAxBall = (m.ch && m.ch.ax != null && isFinite(m.ch.ax)) ? m.ch.ax : 0;
     const arrAxBall = rawAxBall + arrShift(m, bowl, m.ch && m.ch.ay, bat);
     // A wide needs a miss: past the wide line (after swing/turn) a dot ball is a miss more often the further out it is (certain at the outer line). Contact (runs or a wicket) is never a wide.
     const WLb = wideLines(m);
     const missP = arrAxBall > WLb.off ? 0.75 + 0.25 * clamp((arrAxBall - WLb.off) / (WLb.offOut - WLb.off), 0, 1) : arrAxBall < WLb.leg ? 0.75 + 0.25 * clamp((WLb.leg - arrAxBall) / (WLb.leg - WLb.legOut), 0, 1) : 0;
-    const isWideMiss = m.tac && o === "d" && missP > 0 && rnd() < missP;
+    const isWideMiss = m.tac && o === "d" && !nb617 && !(ph615 && !ph615.miss) && missP > 0 && rnd() < missP;
     const isOffWideMiss = isWideMiss && rawAxBall > 0, isLegWideMiss = isWideMiss && rawAxBall <= 0;
     if (isLegWideMiss || isOffWideMiss) {
       inn.R += 1; inn.ex += 1; W.r += 1; inn.ov.push("wd");
@@ -2898,13 +3167,13 @@ function resolveBall(m, now) {
     if (isBouncerBall) inn.bc = (inn.bc || 0) + 1;
     let preHow = null;
     if (o === "w") {
-      preHow = forceHow || pickW(HOW[eff] || { caught: 1 });
-      if (!forceHow && preHow === "caught" && m.tac && m.ch && (m.ch.pwr === "def" || ((m.ch.pwr === "neu" || m.ch.pwr === "rot") && rnd() < 0.68))) {
+      preHow = forceHow || (ph615 ? (ph615.miss ? pickW({ ...(HOW[eff] || { cb: 1 }), caught: 0 }) || "cb" : "caught") : pickW(HOW[eff] || { caught: 1 }));
+      const flown = ph615 && !ph615.miss; if (!flown && !forceHow && preHow === "caught" && m.tac && m.ch && (m.ch.pwr === "def" || ((m.ch.pwr === "neu" || m.ch.pwr === "rot") && rnd() < 0.68))) {
         if (Math.abs(rawAxBall) <= 0.14 && eff !== "wide") preHow = rnd() < 0.54 ? "bowled" : "lbw";
         else if (rawAxBall > 0.14) preHow = rnd() < 0.80 ? "cb" : "bowled";
         else preHow = "cb";
       }
-      if (!forceHow) {
+      if (!forceHow && !flown) {
         if (ln === "st" && Math.abs(rawAxBall) <= 0.14 && eff !== "wide" && rnd() < (eff === "full" ? .40 : .24)) preHow = rnd() < .54 ? "bowled" : "lbw";
         if (preHow === "lbw" && (m.ch.line === "off" || rawAxBall > 0.14) && eff !== "slow") preHow = rnd() < .18 ? "bowled" : eff === "york" ? "bowled" : "cb";
         else if (preHow === "lbw" && (m.ch.line === "leg" || rawAxBall < -0.14)) preHow = "caught"; // Law 36.1(d): pitching outside leg stump can NEVER be LBW!
@@ -2919,20 +3188,27 @@ function resolveBall(m, now) {
         else if (m.ch && m.ch._crossEdge === "cramped_cut") preHow = rnd() < .42 ? "bowled" : "cb";
         else if (m.ch && (m.ch._crossEdge === "wide_off_to_leg" || m.ch._crossEdge === "off_to_leg")) preHow = rnd() < .62 ? "caught" : rnd() < .45 ? "bowled" : "cb";
         if (why.includes("F:trap")) preHow = "caught"; if (why.includes("F:ring") && rnd() < .6) preHow = rnd() < .5 ? "cb" : "caught"; }
-      if (preHow === "caught" && rnd() < dropP(inn)) { o = rnd() < .6 ? "1" : "d"; preHow = null; fx = ` DROPPED! ${pick(["A sitter goes down", "Put down in the deep", "Spilled — that should have been taken", "Through the fingers"])} — ${last(bat)} survives.`; }
+      if (preHow === "caught") m._ct579 = flown && ph615.f && ph615.f.bow ? bowl : pickCatcher(inn, bowl);
+      if (preHow === "caught" && !flown && rnd() < catchDropP(inn, m._ct579)) { o = rnd() < .6 ? "1" : "d"; preHow = null; fx = ` DROPPED! ${pick(["A sitter goes down", "Put down in the deep", "Spilled — that should have been taken", "Through the fingers"])} — ${last(bat)} survives.`; }
     }
     { // keeper quality: a sharp keeper takes the edge and the stumping, a weak one misses chances
-      if (o === "w" && (preHow === "cb" || preHow === "stumped")) { const wk0 = inn.bx.find(i => P[i][1] === "WK"), wkSub = wk0 != null ? getSubStats(wk0).fld : { cat: 72, div: 70 }; const kq = wk0 != null ? (0.65 * wkSub.cat + 0.35 * wkSub.div) : 66; const miss = clamp(.085 - (kq - 76) * .0042, .008, .15); if (rnd() < miss) { o = preHow === "stumped" ? "d" : "1"; fx = preHow === "stumped" ? ` Missed stumping! ${last(bat)} was miles out.` : ` Edged… and DROPPED behind the stumps!`; preHow = null; } }
+      if (o === "w" && (preHow === "cb" || preHow === "stumped")) { const KQ = keeperQ(inn), kq = KQ.kq; const miss = KQ.noWK ? (preHow === "stumped" ? .45 : .33) : clamp(.085 - (kq - 76) * .0042, .008, .15); /* v579: no keeper = a stand-in drops about 1 in 3 edges */ if (rnd() < miss) { o = preHow === "stumped" ? "d" : "1"; fx = preHow === "stumped" ? ` Missed stumping! ${last(bat)} was miles out.` : ` Edged… and DROPPED behind the stumps!`; preHow = null; } }
       const ns = inn.ns, Rb = ATT(bat), Rn = ns != null ? ATT(ns) : Rb, Bn = ns != null ? inn.bt[ns] : null, tired = (B.b || 0) >= 40 || (Bn && Bn.b >= 40);
       const runQ = ((Rb.rt || 55) + (Rn.rt || 55)) / 2 + (m.nets ? 0 : 6 * chemOf(bat, ns)); // running between the wickets: quick pairs turn ones into twos, slow or tired ones risk the second; v372: partners who have batted a lot together read each other's calls
-      if (o === "1" && !fh && rnd() < clamp((runQ - 60) * .004, 0, .08)) { o = "2"; fx = fx || " Quick running — turned the one into two!"; }
+      if (ph615) { /* the running is in the path already */ if (o === "2" && !nb617 && ph615.left < 6.95 && rnd() < .035) { m._roComp = 1; o = "w"; forceHow = "runout"; preHow = "runout"; } }
+      else if (o === "1" && !fh && rnd() < clamp((runQ - 60) * .004, 0, .08)) { o = "2"; fx = fx || " Quick running — turned the one into two!"; }
       else if (o === "2" && rnd() < (tired ? .006 : 0) + clamp((55 - runQ) * .0005, 0, .006)) { m._roComp = 1; o = "w"; forceHow = "runout"; preHow = "runout"; fx = ""; }
-      if ((o === "1" || o === "2") && (intent === "agg" || intent === "hard")) { const gun = Math.max(...inn.bx.map(i => STY(i).fld || 60)); if (gun >= 80 && rnd() < (gun - 78) * .00025) { m._roComp = o === "2" ? 1 : 0; o = "w"; forceHow = "runout"; preHow = "runout"; fx = ""; } } // a gun fielder's direct hit
+      if (!ph615 && (o === "1" || o === "2") && (intent === "agg" || intent === "hard")) { const gun = Math.max(...inn.bx.map(i => STY(i).fld || 60)); if (gun >= 80 && rnd() < (gun - 78) * .00025) { m._roComp = o === "2" ? 1 : 0; o = "w"; forceHow = "runout"; preHow = "runout"; fx = ""; } } // a gun fielder's direct hit
       // protecting the tail: a set batter with a tail-ender at the other end turns down singles until the last ball of the over
-      if (o === "1" && Bn && batSkill(ns) < 55 && (B.b || 0) >= 10 && batSkill(bat) >= 70 && inn.B % 6 !== 5 && rnd() < .55) { o = "d"; fx = ` ${last(bat)} turns down the single — keeping the strike away from ${last(ns)}.`; }
+      if (ph615) { /* v617: your runs are your runs */ }
+      else if (o === "1" && Bn && batSkill(ns) < 55 && (B.b || 0) >= 10 && batSkill(bat) >= 70 && inn.B % 6 !== 5 && rnd() < .55) { o = "d"; fx = ` ${last(bat)} turns down the single — keeping the strike away from ${last(ns)}.`; }
       else if (o === "d" && Bn && batSkill(ns) < 55 && (B.b || 0) >= 10 && batSkill(bat) >= 70 && inn.B % 6 === 5 && intent !== "def" && rnd() < .35) { o = "1"; fx = ` Takes a single off the last ball to keep the strike.`; }
     }
-    if (o === "4" && rnd() < saveP(inn)) { o = "2"; fx = " What a save on the rope! Saved two."; }
+    if (o === "d" && !m.nets && !nb617 && !fx && (ph615 ? ph615.miss : !m.ch._h600 && m.ch.pwr !== "def" && intent !== "def")) { const KQ = keeperQ(inn), pb = KQ.noWK ? .08 : clamp(.006 + (85 - KQ.kq) * .001, .002, .02); if (rnd() < pb) { m._bye579 = rnd() < .2 ? 4 : 1; fx = fx || (m._bye579 === 4 ? " Four byes! It beats the keeper and races away." : KQ.noWK ? " Byes — the stand-in keeper can't gather it." : " Byes — it beats the keeper."); } }
+    else if (!ph615 && o === "1" && !m.nets && intent !== "def") { const f0 = pickCatcher(inn, bowl), ag = getSubStats(f0).fld.agi; /* v579: the ball goes to a real fielder - a slow one misfields, a quick one cuts off the single */ if (ag < 72 && rnd() < (72 - ag) * .004) { o = "2"; fx = fx || ` Misfield by ${last(f0)} — an extra run.`; } else if (ag >= 86 && rnd() < (ag - 85) * .004) { o = "d"; fx = fx || ` Brilliant stop by ${last(f0)} — no run.`; } }
+    if (ph615 && ph615.drop) fx = " DROPPED! " + pick(["A sitter goes down", "Through the fingers", "He got there, but it popped out"]) + ` — ${last(bat)} survives.`;
+    else if (ph615) { }
+    else if (o === "4" && rnd() < saveP(inn)) { o = "2"; fx = " What a save on the rope! Saved two."; }
     else if (o === "1" && rnd() < throwP(inn)) { o = "3"; fx = " Wild throw — two overthrows!"; }
     learn(m, bat, bowl, del, o === "w" || o === "d" ? 0 : +o, o === "w", null); wpRec(m, inn); ixRec(m, inn, intent, o === "w" || o === "d" ? 0 : +o, o === "w");
     inn.en = inn.en || {}; { const _tmW = DEV_FX.teams && DEV_FX.teams[inn.bowl]; const _strM = (_tmW && _tmW.staff && _tmW.staff.str) ? ((_tmW.staffFx && _tmW.staffFx.strDrainMul) || .75) : 1; inn.en[bowl] = Math.max(.2, energy(inn, bowl) - (isSpin(bowl) ? .012 : .026) * _strM); }
@@ -2940,20 +3216,21 @@ function resolveBall(m, now) {
     if (o === "w") {
       const how = preHow;
       const fld = inn.bx.filter(i => i !== bowl), wk = inn.bx.find(i => P[i][1] === "WK") || pick(fld.length ? fld : [bowl]);
-      const outFld = fld.filter(i => i !== wk); const ht = how === "bowled" ? `b ${last(bowl)}` : how === "lbw" ? `lbw b ${last(bowl)}` : how === "stumped" ? `st ${last(wk)} b ${last(bowl)}` : how === "cb" ? `c ${last(wk)} b ${last(bowl)}` : how === "runout" ? `run out (${last(pick(outFld.length ? outFld : fld.length ? fld : [bowl]))})` : (() => { const f = pick(outFld.length ? outFld : fld.length ? fld : [bowl]); return f === bowl ? `c & b ${last(bowl)}` : `c ${last(f)} b ${last(bowl)}`; })();
+      const outFld = fld.filter(i => i !== wk); const ht = how === "bowled" ? `b ${last(bowl)}` : how === "lbw" ? `lbw b ${last(bowl)}` : how === "stumped" ? `st ${last(wk)} b ${last(bowl)}` : how === "cb" ? `c ${last(wk)} b ${last(bowl)}` : how === "runout" ? `run out (${last(pick(outFld.length ? outFld : fld.length ? fld : [bowl]))})` : (() => { const f = m._ct579 != null && (fld.includes(m._ct579) || (ph615 && m._ct579 === bowl)) ? m._ct579 : pick(outFld.length ? outFld : fld.length ? fld : [bowl]); m._ct579 = null; return f === bowl ? `c & b ${last(bowl)}` : `c ${last(f)} b ${last(bowl)}`; })();
       if (how !== "runout") { W.w++; if (m.h2h) { const hk = bowl + ":" + bat; m.h2h[hk] = (m.h2h[hk] || 0) + 1; } }
       const roComp = (how === "runout" && m._roComp) ? 1 : 0; m._roComp = 0;
       if (roComp) { inn.R += 1; B.r += 1; W.r += 1; }
       inn.W++; B.out = ht; inn.ov.push(roComp ? "1+W" : "W"); inn.fow.push(`${inn.R}-${inn.W} (${last(bat)}, ${Math.floor(inn.B / 6)}.${inn.B % 6})`);
-      const ca = how === "caught" ? catchAt(inn, eff, isSpin(bowl), m.tac && m.ch ? m.ch.shot : null, m.tac && m.ch ? m.ch.wang : null) : null;
-      const story = { bowled: "cleaned up! Stumps everywhere", lbw: "trapped in front, given!", stumped: "beaten in the flight, stumped!", cb: "edged and taken behind!", caught: ca ? (ca.deep ? `goes for the big one — caught at ${ca.pos}!` : `mistimes it — taken at ${ca.pos}!`) : "skied and taken!", runout: roComp ? "run out coming back for the second!" : "mix-up in the middle, run out!" }[how];
+      const byB = how === "caught" && ph615 && !ph615.miss && ph615.f && ph615.f.bow; const ca = byB ? { ang: Math.round(m.ch.wang), pos: "the bowler", deep: false } : how === "caught" ? catchAt(inn, eff, isSpin(bowl), m.tac && m.ch ? m.ch.shot : null, m.tac && m.ch ? (ph615 && !ph615.miss && ph615.f ? (ph615.f.a + 360) % 360 : m.ch.wang) : null) : null;
+      const story = { bowled: "cleaned up! Stumps everywhere", lbw: "trapped in front, given!", stumped: "beaten in the flight, stumped!", cb: "edged and taken behind!", caught: ca ? (ca.deep ? `goes for the big one — caught at ${ca.pos}!` : `mistimes it — taken ${byB ? "by" : "at"} ${ca.pos}!`) : "skied and taken!", runout: roComp ? "run out coming back for the second!" : "mix-up in the middle, run out!" }[how];
       const payW = ca && inn.fmv && inn.B - inn.fmv.B <= 8 && ca.pos && inn.fmv.to && ca.pos.toLowerCase() === inn.fmv.to.toLowerCase() ? ` The captain's move pays off — that's the fielder he just put at ${inn.fmv.to}!` : "";
-      say(m, `${pre}: OUT! ${dn}, ${story} ${nm(bat)} ${ht} ${B.r} (${B.b})${payW}${payW ? "" : becauseW(m, why, bat, bowl, how)}`, "w");
+      say(m, `${pre}: OUT! ${dn}, ${story} ${nm(bat)} ${ht} ${B.r} (${B.b})${payW}${payW ? "" : ph615 ? " " + why615(m, ph615, 0, 1, how) : becauseW(m, why, bat, bowl, how)}`, "w");
       res = { r: roComp, w: 1, how: ht, hk: how, drs: (how === "lbw" || how === "cb") ? how : undefined }; if (ca) res.ang = ca.ang; else if (how === "cb" || how === "stumped") res.ang = 5;
       inn.st = null; inn.wp = true;
     } else {
-      const r = o === "d" ? 0 : (weakHit && o === "6" ? 4 : Number(o));
+      let bye617 = 0; const r = o === "d" ? 0 : (weakHit && o === "6" ? 4 : Number(o));
       inn.R += r; B.r += r; W.r += r; if (r === 4) B.f++; if (r === 6) B.s++;
+      if (m._bye579) { inn.R += m._bye579; inn.ex = (inn.ex || 0) + m._bye579; bye617 = m._bye579; m._bye579 = 0; } /* v579 byes: to the total and extras, not the batter or bowler */
       inn.ov.push(r === 0 ? "•" : String(r));
       // Lock in the exact finalShot BEFORE planShot so commentary text, 3D ball angle, and result banner are 100% consistent!
       const preLn = m.ch.line === "leg" ? "leg" : m.ch.line === "st" ? "st" : "off";
@@ -2989,11 +3266,16 @@ function resolveBall(m, now) {
       const sp0 = planShot(m, inn, bat, eff, intent, fx && /overthrows/.test(fx) ? 1 : r, spBow, !!(fx && /DROPPED/.test(fx))), mi = eff === "full" ? "Missed the yorker — " : "";
       const t = r === 0 ? `${dn}, ${sp0.txt}.` : r === 4 ? `FOUR! ${mi}${last(bat)} ${sp0.txt}.` : r === 6 ? `SIX! ${mi}${last(bat)} ${sp0.txt}` : `${dn} — ${last(bat)} ${sp0.txt}.`;
       const xtra = reactLine(m, inn, bat, r, sp0.ang, false);
-      say(m, `${pre}: ${fh ? "🆓 Free hit — " : ""}${t}${xtra ? " " + xtra : ""}${fx}${r >= 4 && !fx && !xtra ? becauseB(why, bat, bowl) : ""}`, r >= 4 ? "b" : "");
+      say(m, `${pre}: ${nb617 ? (third617 ? "NO-BALL, third bouncer of the over! " : "NO-BALL, he overstepped! ") : ""}${fh ? "🆓 Free hit — " : ""}${t}${xtra ? " " + xtra : ""}${fx}${ph615 && !fx ? (xtra && r >= 4 ? "" : " " + why615(m, ph615, r, 0, "")) : r >= 4 && !fx && !xtra ? becauseB(why, bat, bowl) : ""}${nb617 ? " One extra and a 🆓 FREE HIT next." : ""}`, r >= 4 ? "b" : "");
       if (r >= 4 && (m.tac || m.sk) && sp0.ang != null) (inn.bd = inn.bd || []).push([inn.B, sp0.ang]); /* remembered so an AI captain can plug the gap */
       if ((m.tac || m.sk) && sp0.ang != null && r >= 1) { (inn.zm = inn.zm || []).push([inn.B, Math.round(sp0.ang), r]); if (inn.zm.length > 30) inn.zm.shift(); }
-      res = { r, ang: sp0.ang }; if (sp0.kp) { res.kp = sp0.kp; if (sp0.kp === 1 && rnd() < 0.42) { res.drs = (m.ch.line === "st" || (m.ch.ax != null && Math.abs(m.ch.ax) < 0.22)) ? "lbw" : "cb"; } }
-      if (r % 2 === 1 && inn.ns != null) [inn.st, inn.ns] = [inn.ns, inn.st];
+      if(r>=1&&sp0.ang!=null&&m.lr?.[bat]?.a){
+        const recent=m.lr[bat].a;recent.push([Math.round(sp0.ang),r]);
+        if(recent.length>14)recent.shift();
+      }
+      res = { r, ang: sp0.ang }; if (bye617) res.bye = bye617; if (sp0.kp || bye617) { res.kp = bye617 ? 1 : sp0.kp; if (res.kp === 1 && !bye617 && !nb617 && rnd() < 0.42) { res.drs = (m.ch.line === "st" || (m.ch.ax != null && Math.abs(m.ch.ax) < 0.22)) ? "lbw" : "cb"; } }
+      if ((r + bye617) % 2 === 1 && inn.ns != null) [inn.st, inn.ns] = [inn.ns, inn.st]; // one bye changes the ends too
+      if (nb617) { inn.B--; W.b--; inn.R += 1; inn.ex = (inn.ex || 0) + 1; W.r += 1; inn.ov[inn.ov.length - 1] = r ? "nb+" + r : "nb"; res.r = r + 1; res.x = "nb"; inn.fh = true; if (third617) m.ch._thirdBouncer = 1; }
     }
     }
   }
@@ -3041,6 +3323,7 @@ function resolveBall(m, now) {
     }
     { let ns = noCutOnStumps(finalShot, effAxF, finalZone, m.ch.pwr); ns = lengthSanity(ns, m.ch.ay != null ? Number(m.ch.ay) : (m.dv && m.dv.y), effAxF, isSpin(bowl)); if (ns !== finalShot) { finalShot = ns; m.ch.shot = ns; } } /* judged on where the ball ARRIVES (after swing / seam / spin), never cut a ball coming onto the stumps */
   }
+  if ((finalShot === "def" || finalShot === "leave") && m.ch._ph) { finalShot = m.ch.ax > .12 ? "cut" : m.ch.wang > 200 ? "pull" : "punch"; m.ch.shot = finalShot; } // v617: a person who attacked is never shown blocking
   /* v362 (user): the shot you SEE must go where the ball goes. Risk is still judged on the shot that was chosen (rawShot), but the shot shown and
      animated is checked against the ball's real direction (0 = behind the keeper, 90 = point, 180 = straight, 270 = square leg); if it can't go
      there (an upper cut to mid-on, a punch to third man, a pull behind the keeper) it becomes the natural shot for that direction */
@@ -3052,7 +3335,10 @@ function resolveBall(m, now) {
   try { cfrRecBall(m, inn, intent, res); } catch (e) {}
   if (AlphaCr) {
     try {
-      AlphaCr.recordBall(_acApi, m, inn, intent, del);
+      const view34={...inn,...before34,st:bat,bow:bowl};
+      if(!res.x)AlphaCr.recordBall(_acApi,m,view34,intent,del);
+      AlphaCr.learn34?.(_acApi,m,view34,intent,del,res,manualBat34.delete(m.ch),manualBowl34.delete(m.ch));
+      if(!res.x)inn.seq5=AlphaCr.append5?.(inn,del,intent,res.r,res.w);
       if (m._acTrace && res && res.r >= 4 && res.ang != null && isFinite(res.ang)) {
         const a0 = ((Math.round(res.ang) % 360) + 360) % 360;
         const reg = Object.keys(REG).find(k => inReg(a0, REG[k][0], REG[k][1])) || (a0 >= 150 && a0 <= 210 ? "straight" : a0 < 150 ? "cover" : "leg");
@@ -3094,7 +3380,7 @@ function resolveBall(m, now) {
         if (eff === "full" || (del === "bounce" && eff === "good")) A.nonSpecMisfires++;
       }
     }
-    if (res.x === "wd" || (m.ch && m.ch.ax != null && Math.abs(m.ch.ax) > 0.58)) {
+    if (res.x === "wd" || (m.ch && m.ch.ax != null && (m.ch.ax > wideLines(m).off || m.ch.ax < wideLines(m).leg))) {
       A.wideCheeseCount++;
     }
     // === AI GAMEPLAY WATCHER & QA BOT (Real-time Invariant, Wheel Physics, AI Captaincy & Exploit Logger) ===
@@ -3218,7 +3504,7 @@ function resolveBall(m, now) {
         pushFlag("NOTE", "OFF_ARSENAL", `${nm(bowl)} tried a ${specAttempt.toLowerCase()} (not one of his specialities) -> ${eff === specAttempt.toLowerCase() || (specAttempt === "BOUNCER" && eff === "bounce") ? "landed it" : "it came out as a " + String(finalZone || eff).toLowerCase() + " ball"}`); /* v364: allowed, just harder to land: it is a coaching note, not an exploit */
       }
     }
-    if (res.x === "wd" && m.ch && m.ch.ax != null && Math.abs(m.ch.ax) > 0.58) {
+    if (res.x === "wd" && m.ch && m.ch.ax != null && (m.ch.ax > wideLines(m).offOut || m.ch.ax < wideLines(m).legOut)) {
       pushFlag("EXPLOIT", "WIDE_TRAMLINE_CHEESE", `${nm(bowl)} bowled wide-line trap (ax=${Number(m.ch.ax).toFixed(2)}) -> called Wide`);
     }
     if (res.x === "nb" && m.ch && m.ch._thirdBouncer) {
@@ -3255,8 +3541,9 @@ function resolveBall(m, now) {
   if (m.nets) { try { if (res.w) m.nets.out = bat; netsRecord(m, inn, res, bat, bowl); } catch (e) { } }
   const dpN = (res.r || 0) >= 4 || !!(res.w && /caught at (long|deep|third|fine|cow)/i.test(m.com[0] && m.com[0].t || ""));
   try { mindBall(m, inn, bat, bowl, res, m.ch && m.ch.ay, m.ch && m.ch.ax, res.ang); res.md = [moodFace(m, inn, bat, true), moodFace(m, inn, bowl, false)]; } catch (e) { }
-  m.last = { ...res, cf: condF(m, inn), fw: m.ch.foot || undefined, fwr: m.ch._fwRead || undefined, userAng: m.ch.wang != null ? m.ch.wang : undefined, aimErr: m.ch.wErr != null ? m.ch.wErr : undefined, aimPos: m.ch.wAim != null && m.ch.wErr != null ? posName(m.ch.wAim, dpN) : undefined, hitPos: m.ch.wErr != null && res.ang != null ? posName(res.ang, dpN) : undefined, kph, fh: fh ? 1 : 0, ln: finalLn, sw: m.ch.sw || (m.ch.line === "off" ? "out" : "in"), bside: m.ch.bside || "otw", vtype: m.ch.vtype || del, ax: m.ch.ax != null ? m.ch.ax : undefined, ay: m.ch.ay != null ? m.ch.ay : undefined, tshot: finalShot, why: why.slice(0, 4), sp: m.sp || 1, bat, ns: inn.ns, bowl, int: intent, del, full: eff === "full", fld: inn.fld, ab: !!m.ch.autoBat, aw: !!m.ch.autoBowl, so: !!inn.so, n: m.n, ov: `${Math.floor(inn.B / 6)}.${inn.B % 6}`, stc: stc };
-  ask(m, "pause", now, m.fast ? (res.w ? 1900 : res.r >= 4 ? 1500 : 900) : res.rvq ? 7200 : (res.w ? 7800 : res.r >= 6 ? 8600 : res.r >= 4 ? 8200 : res.x ? 4200 : res.r === 3 ? 8600 : res.r === 2 ? 7600 : res.r === 1 ? 6600 : 5800) + (res.rvr ? 2600 : 0)); // time to see the ball arrive in 3D; sixes and wickets get a little longer; a DRS window when a person can review
+  try { offerRun(m, inn, res, bat, bowl); } catch (e) { m.rnq = null; }
+  m.last = { ...res, tm: m.ch && m.ch.tm, bp: m.ch && m.ch._ph && !m.ch._ph.miss ? [Math.round(m.ch._ph.sp * 10) / 10, Math.round(m.ch._ph.up), Math.round((m.ch._ph.d || 0) * 10) / 10, Math.round((m.ch._ph.T || 0) * 100) / 100] : undefined, cf: condF(m, inn), fw: m.ch.foot || undefined, fwr: m.ch._fwRead || undefined, userAng: m.ch.wang != null ? m.ch.wang : undefined, aimErr: m.ch.wErr != null ? m.ch.wErr : undefined, aimPos: m.ch.wAim != null && m.ch.wErr != null ? posName(m.ch.wAim, dpN) : undefined, hitPos: m.ch.wErr != null && res.ang != null ? posName(res.ang, dpN) : undefined, kph, fh: fh ? 1 : 0, ln: finalLn, sw: m.ch.sw || (m.ch.line === "off" ? "out" : "in"), bside: m.ch.bside || "otw", vtype: m.ch.vtype || del, ax: m.ch.ax != null ? m.ch.ax : undefined, ay: m.ch.ay != null ? m.ch.ay : undefined, tshot: finalShot, why: why.slice(0, 4), sp: m.sp || 1, bat, ns: inn.ns, bowl, int: intent, del, full: eff === "full", fld: inn.fld, ab: !!m.ch.autoBat, aw: !!m.ch.autoBowl, so: !!inn.so, n: m.n, ov: `${Math.floor(inn.B / 6)}.${inn.B % 6}`, stc: stc };
+  ask(m, "pause", now, m.fast ? (res.w ? 1900 : res.r >= 4 ? 1500 : 900) : res.rvq ? 18500 : (res.w ? 9600 : res.r >= 6 ? 8600 : res.r >= 4 ? 8200 : res.x ? 4200 : res.r === 3 ? 10400 : res.r === 2 ? 8900 : res.r === 1 ? 7300 : 5800) + (res.rvr ? (m.introW ? 9500 : 2600) : 0) + (m.introW && res.w ? 3500 + (res.hk === "runout" ? 10500 : 0) : 0)); // time to see the ball arrive in 3D; sixes and wickets get a little longer; a DRS window when a person can review
 }
 
 
@@ -3319,6 +3606,7 @@ function mindWeak(bat, sp) {
   if (!best || best.v < avg + .25) return null;
   return { z: best.z, c: clamp((best.v - avg) / 1.2, 0, 1), lab: mzLabel(best.z), ay: MZ_Y[sp ? "S" : "P"][best.z[1]], ax: MZ_X[best.z[2]], b: best.e[0], w: best.e[2] };
 }
+let REAL_DUEL = {}; try { REAL_DUEL = require("./ipl_duels.json"); } catch (e) {} /* v611: real batter v bowler numbers, IPL 2008-26: [balls, runs, wickets] */
 const duelOf = (bat, bowl) => DUEL[bat + "_" + bowl] || null;
 /* the in-match mood of a player: -1 .. 1 */
 const moodOf = (inn, i) => (inn && inn.md && inn.md[i]) || 0;
@@ -3915,6 +4203,8 @@ const _acApi = {
   bowlPhase: i => bowlPhase(i),
   fieldsAllowed: (m, inn) => fieldsAllowed(m, inn),
   eligible: (m, inn) => eligible(m, inn),
+  cover36: (inn,zone)=>!!inn.spots&&!!REG[zone]&&spotsToF(inn.spots,inn.fld)
+    .some(([angle,r])=>r>.6&&inReg(angle,...REG[zone])),
   isLHB: i => !!(P[i] && _REAL_LHB.has(P[i][0])),
   playerName: i => (P[i] ? P[i][0] : ""),
   playerRole: i => (P[i] ? P[i][1] : ""),
@@ -3947,7 +4237,7 @@ function _alphaCrWeightFor(m, teamKey) {
   return null;
 }
 function alphaCrStats() {
-  return { on: ALPHACR_ON, loaded: !!ALPHACR_W, gen: ALPHACR_W ? (ALPHACR_W.gen || 0) : 0, games: ALPHACR_W ? (ALPHACR_W.games || 0) : 0 };
+  return { batFrom: 900, on: ALPHACR_ON, loaded: !!ALPHACR_W, gen: ALPHACR_W ? (ALPHACR_W.gen || 0) : 0, games: ALPHACR_W ? (ALPHACR_W.games || 0) : 0 };
 }
 if (typeof process !== "undefined" && process.env) console.log("residual coach AI: " + (RESIDUAL_AI_ON ? "ON" : "OFF"));
 
@@ -4105,6 +4395,21 @@ function shotLevel(shot, del, zone, ln, sp, prof, effAx, rawAx) {
   if (sp && (ln === "off" || (effAx != null && effAx > 0.16)) && (shot === "slog_sweep" || shot === "sweep")) lv = (effAx != null && effAx > 0.28) ? -1 : 0;
   if (effAx != null && effAx > 0.18 && (sh === "flick" || (sh === "pull" && L !== "S" && L !== "B"))) lv = Math.min(lv, effAx > 0.27 && !sp ? -1 : 0); /* across the line to a ball outside off: lbw / leading edge */
   if (gg && (sh === "sweep" || sh === "flick" || shot === "charge" || shot === "loft" || sh === "scoop")) lv = Math.min(lv, sh === "scoop" ? -1 : 1);
+  /* v572 real-life shot fit: shots that share a shape still have their own best balls */
+  if (shot === "loft") { if (L === "Y") lv = Math.min(lv, 0); else if (L === "G") lv = sp ? Math.min(lv, 1) : (i === 0 ? Math.min(lv, 0) : Math.min(lv, 1)); else if (sp && L === "S") lv = Math.min(lv, 0); } /* lofting a yorker or a good length outside off is a top-edge or a skier */
+  if (shot === "inside_out") { if (L === "Y") lv = Math.min(lv, 0); else if (L === "F") lv = [1, 2, 2][i]; else if (L === "G") lv = sp ? [1, 2, 2][i] : [0, 1, 1][i]; } /* made from the stumps/leg stump, hit over cover */
+  if (shot === "midwicket" && L === "Y") lv = Math.min(lv, 0); /* a yorker cannot be slogged */
+  if (shot === "punch" && L === "Y") lv = Math.min(lv, 0); /* back-foot punch to a yorker: too late */
+  if (!sp && shot === "punch" && L === "F") lv = Math.min(lv, 1);
+  if (!sp && (shot === "drive" || shot === "off_drive") && L === "G") lv = Math.min(lv, 1); /* driving a good length outside off: the edge to slip */
+  if (!sp && sh === "sdrive" && L === "Y") lv = Math.min(lv, 1);
+  if (!sp && shot === "hook" && L === "S") lv = Math.min(lv, 1); /* hook is for the bouncer, pull for the short ball */
+  if (!sp && shot === "pull" && L === "B") lv = Math.min(lv, 1);
+  if (!sp && shot === "late_cut" && L === "B") lv = Math.min(lv, 1); /* a bouncer outside off is upper-cut, not late-cut */
+  if (sp && shot === "upper_cut") lv = Math.min(lv, 0); /* spin doesn't bounce enough to upper-cut */
+  if (sp && L === "S" && (shot === "drive" || shot === "off_drive" || shot === "charge")) lv = Math.min(lv, 0); /* driving a short spinner / charging and finding it short */
+  if (sp && L === "S" && (shot === "sdrive" || shot === "on_drive")) lv = Math.min(lv, 1);
+  if (shot === "leg_glance" && L === "B" && i === 2) lv = Math.max(lv, 1); /* a short ball down leg can be glanced fine */
   if (prof.classical && (sh === "drive" || sh === "sdrive" || sh === "flick" || shot === "late_cut" || sh === "punch") && shot !== "charge" && lv >= 1) lv = 2; // Classical mastery
   if (prof.power && (sh === "pull" || shot === "hook" || shot === "loft" || (sp && shot === "charge")) && lv >= 1) lv = 2; // Power hitters dominate pulls/hooks & lofts (and spin charges)
   return lv;
@@ -4237,7 +4542,14 @@ function noCutOnStumps(sh, ax, zone, pwr) {
   if (ax < -0.05) return short ? (pwr === "hard" ? "pull" : "punch") : "flick";
   return short ? "punch" : (pwr === "hard" ? "loft" : "drive");
 }
-function autoShotFromWheel(bat, bowl, del, zone, ln, ax, pwr, wang) { return noCutOnStumps(autoShotFromWheel0(bat, bowl, del, zone, ln, ax, pwr, wang), ax, typeof zone === "number" ? (zone >= 0.58 ? "short" : "good") : zone, pwr); }
+function tidy620(sh, bat, bowl, del, zone, pwr, wang) { // v620: a few picks that did not suit the aim
+  if (wang == null || !isFinite(Number(wang)) || shotProf(bat).tail) return sh; const a = ((Number(wang) % 360) + 360) % 360, sp = isSpin(bowl), z = typeof zone === "number" ? (sp ? (zone < .16 ? "york" : zone < .30 ? "full" : zone < .46 ? "good" : "short") : lenZone(zone)) : zone, L = ballKind(del, z, sp)[0];
+  if (sp && L === "S" && sh === "loft" && a >= 222 && a <= 320) return "pull";
+  if (sh === "upper_cut" && a >= 118 && a < 205) return L === "B" ? (a >= 165 ? "pull" : sh) : a >= 150 ? "loft" : "punch";
+  if (sh === "cut" && a >= 126 && a < 215) return "punch";
+  return sh;
+}
+function autoShotFromWheel(bat, bowl, del, zone, ln, ax, pwr, wang) { return noCutOnStumps(tidy620(autoShotFromWheel0(bat, bowl, del, zone, ln, ax, pwr, wang), bat, bowl, del, zone, pwr, wang), ax, typeof zone === "number" ? (zone >= 0.58 ? "short" : "good") : zone, pwr); }
 function autoShotFromWheel0(bat, bowl, del, zone, ln, ax, pwr, wang) {
   if (pwr === "leave") return "leave";
   if (pwr === "def") return "def";
@@ -4358,7 +4670,8 @@ function autoShotFromWheel0(bat, bowl, del, zone, ln, ax, pwr, wang) {
   return (soft || !loft) && a >= 312 ? "leg_glance" : "flick";
 }
 
-function pickRealShot(bat, bowl, del, zone, ln, ax, side, pwr, rawShot, wang) { return noCutOnStumps(pickRealShot0(bat, bowl, del, zone, ln, ax, side, pwr, rawShot, wang), ax, zone, pwr); }
+const tailCut620 = (sh, bat) => sh === "upper_cut" && shotProf(bat).tail ? "cut" : sh; // v620: a pure bowler has no upper cut
+function pickRealShot(bat, bowl, del, zone, ln, ax, side, pwr, rawShot, wang) { return tailCut620(noCutOnStumps(pickRealShot0(bat, bowl, del, zone, ln, ax, side, pwr, rawShot, wang), ax, zone, pwr), bat); }
 function pickRealShot0(bat, bowl, del, zone, ln, ax, side, pwr, rawShot, wang) {
   if (pwr === "leave" || rawShot === "leave") return "leave";
   if (pwr === "def" || rawShot === "def") return "def";
@@ -4455,6 +4768,7 @@ function doBowl(m, v, now) {
     : Math.round(((v.d === "slow" || v.d === "knuckle" || v.d === "sbounce") ? 118 : v.d === "cseam" ? 131 : 139) + pp * 11 + (ws - 80) * .35 + (rnd() - .5) * 4);
   let nb = false; if (!wd && !sp && (lenZone(y) === "bouncer" || y >= 0.80)) { inn.bc = (inn.bc || 0) + 1; if (inn.bc > 2) nb = true; }
   m.dv = { d: v.d, vtype: v.vtype || v.d, x: +x.toFixed(3), y: +y.toFixed(3), tx: v.x, ty: v.y, ft: y < .03, acc: +v.acc.toFixed(2), wd, nb, kph, T: SK_T[v.d] * (sp ? 1 : (1 - (ws - 70) / 600) * (1.12 - pp * .24)), turn, sw, pp: +pp.toFixed(2) };
+  if(v.manual34)manualBowl34.add(m.dv);
   { /* Flight and arrival line: swing fades with the ball's age, spin grips more on a dry or worn pitch,
        a seam-up ball nips a little off the pitch (most on green tops), bounce depends on the pitch, and an old ball reverses late into the pads */
     const cf = condF(m, inn), pt = m.pitch || "bal", vk = m.venue && m.venue.k;
@@ -4479,13 +4793,13 @@ function aiBowl(m, inn) {
     if (ars.includes("O") || ars.includes("I")) d = "swing";
     else if (ars.includes("C") || ars.includes("L")) d = "cseam";
   }
-  if (rnd() < ({ easy: .04, hard: .22, legend: .26 }[m.lvl] || .1)) {
+  if (!tactical35.has(m) && rnd() < ({ easy: .04, hard: .22, legend: .26 }[m.lvl] || .1)) {
     const vk = sp ? (ars.includes("K") ? "carrom" : null) : (ars.includes("S") && rnd() < .55 ? "knuckle" : ars.includes("B") ? "sbounce" : null);
     if (vk && (vu[inn.bow + ":" + vk] || 0) < SK_VAR[vk]) { d = vk; if (vk === "sbounce") y = .85; }
   }
   const setH = inn.bt[inn.st] && inn.bt[inn.st].b > 8 && inn.B >= TB(m, inn) * .75 && smartT(m, inn.bowl);
   const swd = !sp ? (ars.includes("O") && !ars.includes("I") ? "out" : ars.includes("I") && !ars.includes("O") ? "in" : offBias > .12 ? "out" : "in") : (rnd() < .5 ? "in" : "out");
-  return { d, x: d0 === "wide" ? .8 : d0 === "york" && setH && rnd() < .45 ? .72 /* wide yorker */ : side(), y, acc: clamp(.5 + ws / 100 * .4 + rnd() * .12 + ({ easy: -.1, hard: .07, legend: .10 }[m.lvl] || 0), 0, 1), pp: clamp(.35 + rnd() * .4 + ({ easy: -.2, hard: .25, legend: .30 }[m.lvl] || 0), 0, 1), swd };
+  return { d, x: d0 === "wide" ? .8 : tactical35.has(m) ? clamp((m.aiLine==="off"?.25:0)+gauss()*.075,-.3,.49) : d0 === "york" && setH && rnd() < .45 ? .72 /* wide yorker */ : side(), y, acc: clamp(.5 + ws / 100 * .4 + rnd() * .12 + ({ easy: -.1, hard: .07, legend: .10 }[m.lvl] || 0), 0, 1), pp: clamp(.35 + rnd() * .4 + ({ easy: -.2, hard: .25, legend: .30 }[m.lvl] || 0), 0, 1), swd };
 }
 // End of the same flight curve used by skGeo, in normalized line units.
 function arrivalLine14(dv) {
@@ -4677,6 +4991,7 @@ function planShot(m, inn, bat, eff, intent, r, sp, isDropped) {
     const deep = f ? f[1] > .75 : r > 0;
     return { ang: a, txt: r === 0 ? `skies it toward ${posName(a, deep)}, no run` : `skies it high toward ${posName(a, deep)} for ${r === 1 ? "a single" : r + " runs"}` };
   }
+  if (r === 0 && m.ch && m.ch._ph && (m.ch._ph.o === "d" || m.ch._ph.miss) && uAng != null) { const h = m.ch._ph, p = h.f && h.f.bow ? "the bowler" : posName(uAng, false); return h.miss ? { kp: 1, ang: 3, txt: pick(["beaten! Through to the keeper", "swing and a miss — the keeper takes it", "past the outside edge into the gloves"]) } : { ang: Math.round(uAng), txt: `${pick(["plays it", "pushes it", "hits it"])} to ${p}, no run` }; }
   if (r === 0) { // dot: beaten, defended back, or hit straight at a fielder
     if (sh === "def") { const a = uAng != null ? uAng : (172 + rnd() * 16); return { ang: Math.round(a), txt: pick(["defended solidly", "blocked back to the bowler", "pushed back down the pitch"]) }; }
     const x = rnd(), ring = F.filter(f => f[1] < .75 && adiff(f[0], 0) > 30);
@@ -4696,7 +5011,13 @@ function planShot(m, inn, bat, eff, intent, r, sp, isDropped) {
   const loft = r >= 6 || (r === 4 && rnd() < (intent === "hard" ? .5 : .2));
   if (uAng != null) {
     // Batter dragged the 360-degree Shot Wheel to uAng: send the ball in that exact direction!
-    const a = Math.round(((uAng + (rnd() - .5) * 2) + 360) % 360);
+    let a = Math.round(((uAng + (rnd() - .5) * 2) + 360) % 360);
+    /* v551: runs along the ground never go straight through a fielder: the ball beats him a few degrees either side (up to 14), into the nearest real gap */
+    if (r >= 1 && r <= 4 && !(r === 4 && loft)) {
+      const needI = r === 1 ? 5 : 8, needD = r >= 4 ? 9 : 0;
+      const ok = x => { const g = gaps(x, fld, inn.spots); return g.inner >= needI && g.deep >= needD; };
+      if (!ok(a)) { for (let d = 2; d <= 14; d += 2) { const c1 = (a + d + 360) % 360, c2 = (a - d + 360) % 360; if (ok(c1)) { a = Math.round(c1); break; } if (ok(c2)) { a = Math.round(c2); break; } } }
+    }
     const reg = sReg || Object.keys(REG).find(k => { const [lo, hi] = REG[k]; return a >= lo && a <= hi; }) || (a < 60 ? "third" : a < 105 ? "point" : a < 155 ? "cover" : a <= 205 ? "straight" : a < 295 ? "leg" : "fine");
     const v = verbFor(reg, eff, sp, loft, sh);
     return { ang: a, txt: r >= 6 ? `${v} — over ${posName(a, true)}!` : r === 4 ? `${v} — races away past ${posName(a, false)}` : `${v} — into the gap at ${posName(a, r >= 2)} for ${r === 1 ? "a single" : r + " runs"}` };
@@ -4783,10 +5104,11 @@ function contactOutcome20(c,dv,arrival){
 function resolveSkill(m, now, h) {
   try { nbRec(m, cur(m)); } catch (e) { }
   const inn = cur(m), bat = inn.st, bowl = inn.bow, B = inn.bt[bat], W = inn.bw[bowl], dv = m.dv, z = lenZone(dv.y);
+  const before34={B:inn.B,dots:inn.dots,R:inn.R};
   const ov = `${Math.floor(inn.B / 6)}.${inn.B % 6 + 1}`, pre = `${ov} ${last(bowl)} to ${last(bat)}`, dn = dv.y < .03 ? "full toss" : `${SK_NAME[dv.d]}, ${LZN[z]}`;
   const bs = effBatRating(m, inn, bat), ws = effBowlRating(m, inn, bowl), fld = inn.fld || "bal";
   (inn.dh[bowl] = inn.dh[bowl] || []).push(dv.d); if (inn.dh[bowl].length > 6) inn.dh[bowl].shift();
-  let res, tl = "", apl = 0, ftOk = null;
+  let res, tl = "", apl = 0, ftOk = null; const fhS601 = !!inn.fh;
   if (dv.wd) {
     inn.R += 1; inn.ex += 1; W.r += 1; inn.ov.push("wd"); res = { r: 1, x: "wd" };
     const w5d = wideExtra(m, inn, W, dv.x, bowl, false); if (w5d === 5) { res.r = 5; res.wd5 = true; }
@@ -4817,7 +5139,7 @@ function resolveSkill(m, now, h) {
     win *= Math.min(1.3, 1 + rep * .11) * (!isSpin(bowl) ? (z === "bouncer" ? .8 : z === "short" ? .9 : 1) : z === "good" ? .88 : 1) /* spin on a good length: drift, dip and turn */ * (rx0 > .6 ? .86 : 1); // a quick bouncer or a ball wide of off is hard to middle
     win *= skReal(m, bat, bowl, dv, z, rx0);
     win *= (.8 + .4 * B.cf) * (rightFoot === true ? (h.sw ? 1.12 : 1.25) : rightFoot === false ? .75 : 1) /* swipe picks the foot for you */ * (isSpin(bowl) ? 1.05 - pp * .12 : 1.1 - pp * .2);
-    const arc = !!h.sw; if (arc) win *= ({ easy: 1.3, hard: .92 }[m.lvl] || 1.1); // computer skill: how tight your timing must be against its bowling // arcade swipe batting: friendlier timing window
+    const arc = !!h.sw; if (arc) win *= ({ easy: 1.12, hard: .7, legend: .64 }[m.lvl] || .8); /* v598: was 1.3 / 1.1 / .92 (and legend as easy as normal): nearly every swipe was 'perfect' */ // computer skill: how tight your timing must be against its bowling // arcade swipe batting: friendlier timing window
     if (dv.d === "knuckle" && h.loft) win *= .75; if (dv.d === "carrom") win *= .85; if (dv.d === "sbounce" && h.loft) win *= .8;
     const a = Math.abs(h.e), q = h.leave ? -1 : forced20 || h.miss19 ? 0 : contact && ["edge","glove"].includes(contact.kind) ? .2 : contact && a>4*win ? .2 : a <= win ? 1 : a <= win * 2 ? .75 : a <= win * 3 ? .45 : a <= win * 4 ? .2 : 0;
     tl = h.leave ? "Left alone" : h.miss19 ? "Beaten outside the blade" : q === 1 ? "Perfect timing" : q === .75 ? "Good timing" : q === .45 ? (h.e < 0 ? "Bit early" : "Bit late") : q === .2 ? "Edged" : (h.e < 0 ? "Way too early" : "Way too late");
@@ -4859,9 +5181,9 @@ function resolveSkill(m, now, h) {
     else if (h.loft) {
       const near = Math.min(gp.inner, gp.deep);
       const x = rnd();
-      if (arc && q === 1 && pw >= .85 && pl >= .86) { if (x < .05 + (gp.deep < 10 ? .25 : 0) + def * .08) { o = "w"; how = "caught"; } else o = x < .55 ? "6" : x < .8 ? "4" : "2"; } // middled it: out of the park, unless a deep fielder is waiting
-      else if (pl >= .92 && pw >= .95) { if (gp.deep < 8 && x < .25 + def * .1) { o = "w"; how = "caught"; } else o = x < .6 ? "6" : "4"; }
-      else if (pl >= .78) { if ((gp.deep < 11 || near < 8) && x < .35 + risky + def * .1) { o = "w"; how = "caught"; } else o = x < .55 ? "4" : x < .75 ? "6" : "2"; }
+      if (arc && q === 1 && pw >= .85 && pl >= .86) { if (x < .05 + (gp.deep < 10 ? .25 : 0) + def * .08) { o = "w"; how = "caught"; } else o = x < .38 ? "6" : x < .62 ? "4" : x < .82 ? "2" : "1"; } // v598: middled it: out of the park, unless a deep fielder is waiting
+      else if (pl >= .92 && pw >= .95) { if (gp.deep < 8 && x < .25 + def * .1) { o = "w"; how = "caught"; } else o = arc ? (x < .38 ? "6" : x < .66 ? "4" : "2") : x < .6 ? "6" : "4"; }
+      else if (pl >= .78) { if ((gp.deep < 11 || near < 8) && x < (arc ? .27 : .35) + risky + def * .1) { o = "w"; how = "caught"; } else o = arc ? (x < .5 ? "4" : x < .6 ? "6" : x < .85 ? "2" : "1") : x < .55 ? "4" : x < .75 ? "6" : "2"; }
       else if (pl >= .55) { if (near < 14 && x < .5 + risky) { o = "w"; how = "caught"; } else o = pl > .68 ? "2" : "1"; }
       else if (near < 18 && rnd() < .5 + risky) { o = "w"; how = "caught"; } else o = near < 18 ? "d" : "1";
       ang = sa;
@@ -4869,7 +5191,7 @@ function resolveSkill(m, now, h) {
     else if (pw < .35) { o = gp.inner < stopW ? "d" : p >= .45 ? "1" : "d"; ang = sa; } // soft push / block
     else {
       const deepCut = gp.deep < 11 || isBracketed(sa, fld, inn.spots, true, 26);
-      if (arc && q === 1 && pw >= .5) o = gp.inner < stopW && rnd() < (pw >= .75 ? .45 : .75) ? (rnd() < .5 ? "1" : "d") : /* a firm, middled drive beats the inner ring more often than not */ deepCut ? (rnd() < .6 ? "2" : "1") : rnd() < (suit >= .95 ? .6 : .3) ? "4" : rnd() < .6 ? "2" : "1"; // perfect timing: it races away if you found the gap with the line
+      if (arc && q === 1 && pw >= .5) o = gp.inner < stopW && rnd() < (pw >= .75 ? .45 : .75) ? (rnd() < .5 ? "1" : "d") : /* a firm, middled drive beats the inner ring more often than not */ deepCut ? (rnd() < .6 ? "2" : "1") : rnd() < (suit >= .95 ? .46 : .22) ? "4" : rnd() < .6 ? "2" : "1"; // perfect timing: it races away if you found the gap with the line
       else if (arc && q === .75 && pw >= .6) o = gp.inner < stopW ? (rnd() < .08 ? (how = "caught", "w") : rnd() < .5 ? "1" : "d") : deepCut ? "1" : rnd() < (suit >= .95 ? .3 : .15) ? "4" : rnd() < .5 ? "2" : "1";
       else if (gp.inner < stopW) { o = p >= .8 ? "1" : "d"; if (q <= .75 && rnd() < (q <= .45 ? .18 : .06)) { o = "w"; how = "caught"; } } // straight to a fielder
       else if (p >= .92 && pw >= .6) o = deepCut ? (p > .98 ? "2" : "1") : "4";
@@ -4901,13 +5223,14 @@ function resolveSkill(m, now, h) {
     if (!h.leave) B.cf = clamp((B.cf == null ? .3 : B.cf) + .06 + (o === "4" || o === "6" ? .1 : 0) - (q === 0 || q === .2 ? .25 : 0), 0, 1); // a set batter sees it better
     if (dv.nb && o === "w" && how !== "runout") o = "d";
     const fhS = !!inn.fh; inn.fh = !!dv.nb; if (fhS && o === "w" && how !== "runout") o = "d"; // free hit after a no-ball
-    if (o === "w" && how === "caught" && rnd() < dropP(inn)) { o = "1"; how = null; say(m, `${pre}: DROPPED! ${pick(["A sitter goes down", "Put down in the deep", "Through the fingers"])} — ${last(bat)} survives.`, "x"); }
-    if (o === "w" && (how === "cb" || how === "stumped")) { const wk0 = inn.bx.find(i => P[i][1] === "WK"), wkSub = wk0 != null ? getSubStats(wk0).fld : { cat: 72, div: 70 }; const kq = wk0 != null ? (0.65 * wkSub.cat + 0.35 * wkSub.div) : 66; const miss = clamp(.085 - (kq - 76) * .0042, .008, .15); if (rnd() < miss) { o = how === "stumped" ? "d" : "1"; how = null; say(m, `${pre}: ${o === "d" ? "Missed stumping!" : "DROPPED behind the stumps!"} — ${last(bat)} survives.`, "x"); } }
+    if (o === "w" && how === "caught") m._ct579 = pickCatcher(inn, bowl);
+    if (o === "w" && how === "caught" && rnd() < catchDropP(inn, m._ct579)) { o = "1"; how = null; m._ct579 = null; say(m, `${pre}: DROPPED! ${pick(["A sitter goes down", "Put down in the deep", "Through the fingers"])} — ${last(bat)} survives.`, "x"); }
+    if (o === "w" && (how === "cb" || how === "stumped")) { const KQ = keeperQ(inn), kq = KQ.kq; const miss = KQ.noWK ? (how === "stumped" ? .45 : .33) : clamp(.085 - (kq - 76) * .0042, .008, .15); if (rnd() < miss) { o = how === "stumped" ? "d" : "1"; how = null; say(m, `${pre}: ${o === "d" ? "Missed stumping!" : "DROPPED behind the stumps!"} — ${last(bat)} survives.`, "x"); } }
     learn(m, bat, bowl, famOf(dv), o === "w" || o === "d" ? 0 : +o, o === "w", ang); wpRec(m, inn);
     if (dv.nb) { inn.R += 1; inn.ex += 1; W.r += 1; }
     else { inn.B++; W.b++; B.b++; }
     if (o === "w") {
-      const fl = inn.bx.filter(i => i !== bowl), wk = inn.bx.find(i => P[i][1] === "WK") || pick(fl.length ? fl : [bowl]), outFl = fl.filter(i => i !== wk), f = pick(outFl.length ? outFl : fl.length ? fl : [bowl]);
+      const fl = inn.bx.filter(i => i !== bowl), wk = inn.bx.find(i => P[i][1] === "WK") || pick(fl.length ? fl : [bowl]), outFl = fl.filter(i => i !== wk), f = m._ct579 != null && fl.includes(m._ct579) ? m._ct579 : pick(outFl.length ? outFl : fl.length ? fl : [bowl]); m._ct579 = null;
       const ht = how === "bowled" ? `b ${last(bowl)}` : how === "lbw" ? `lbw b ${last(bowl)}` : how === "stumped" ? `st ${last(wk)} b ${last(bowl)}` : how === "cb" ? `c ${last(wk)} b ${last(bowl)}` : how === "runout" ? `run out (${last(f)})` : f === bowl ? `c & b ${last(bowl)}` : `c ${last(f)} b ${last(bowl)}`;
       if (how !== "runout") { W.w++; if (m.h2h) { const hk = bowl + ":" + bat; m.h2h[hk] = (m.h2h[hk] || 0) + 1; } }
       inn.W++; B.out = ht; inn.ov.push("W"); inn.fow.push(`${inn.R}-${inn.W} (${last(bat)}, ${Math.floor(inn.B / 6)}.${inn.B % 6})`);
@@ -4939,6 +5262,18 @@ function resolveSkill(m, now, h) {
       res.exit20=+strike20(h.cc20,res.ang??180,clamp(h.pw??.65,0,1),dv.kph).speed.toFixed(2);
     }
   }
+  if(AlphaCr&&(res.x||dv.nb||dv.wd))AlphaCr.learn34?.(_acApi,m,inn,null,dv.d,{x:true},false,false);
+  if(AlphaCr&&!res.x&&!dv.nb&&!dv.wd&&!m.nets){
+    const view34={...inn,...before34,st:bat,bow:bowl};
+    const del34=(AlphaCr.delivery34?AlphaCr.delivery34(dv.d,dv.y,dv.x):dv.d);
+    const it34=h.leave||h.tshot==="def"?"def":h.loft?"hard":(h.pw??.5)>.64?"agg":"neu";
+    AlphaCr.recordBall(_acApi,m,view34,it34,del34);
+    AlphaCr.learn34?.(_acApi,m,view34,it34,del34,res,h.manual34,manualBowl34.delete(dv));
+    if(!res.x)inn.seq5=AlphaCr.append5?.(inn,del34,it34,res.r,res.w);
+  }
+  if (!dv.nb && !dv.wd && !fhS601) { /* v601: the umpire can be wrong in Skill Mode too, and you can ask for a review */
+    const ch0 = m.ch; try { m.ch = { ...(ch0 || {}), ax: dv.x, ay: dv.y }; m._pendRes = res; umpire(m, inn, res, bat, bowl, now); } catch (e) { /* never block a ball */ } m._pendRes = null; m.ch = ch0;
+  }
   if (!res.x) inn.dots = res.w || res.r ? 0 : (inn.dots || 0) + 1;
   { /* milestones and hat-trick drama in Skill Mode (shown as a banner; the batter celebrates in 3D) */
     const bB = inn.bt[bat];
@@ -4956,11 +5291,12 @@ function resolveSkill(m, now, h) {
   const TSHOT_NAME = { midwicket:"Midwicket Slog",inside_out:"Inside-out Drive", off_drive: h.loft ? "Lofted Off Drive" : "Off Drive", on_drive: h.loft ? "Lofted On Drive" : "On Drive", leg_glance: "Leg Glance", drive: h.loft ? "Lofted Cover Drive" : "Cover Drive", cut: h.loft ? "Upper Cut" : "Square Cut", late_cut: "Late Cut", upper_cut: "Upper Cut", punch: "Back-Foot Punch", sdrive: h.loft ? "Lofted Straight Drive" : "Straight Drive", loft: "Lofted Drive", charge: "Down the Track Loft", flick: h.loft ? "Lofted Leg Flick" : "Leg Flick", pull: z === "bouncer" && h.loft ? "Hook Shot" : "Pull Shot", hook: "Hook Shot", sweep: h.loft ? "Slog Sweep" : "Sweep", slog_sweep: "Slog Sweep", rsweep: "Reverse Sweep", scoop: "Dilscoop / Ramp", ramp: "Dilscoop / Ramp", heli: "Helicopter Shot", def: "Solid Block" };
   const shotLabel = h.leave ? "Leave" : (h.tshot && TSHOT_NAME[h.tshot] ? TSHOT_NAME[h.tshot] : `${h.loft ? "Lofted" : "Along the ground"} · ${dirN[h.dir]}`);
   if (res.r >= 4 && !res.x && !h.leave && inn.bd !== null) { const ang = h.wang != null ? (180 - (h.wang + clamp(h.e * .3, -45, 45)) + 360) % 360 : ({ off: 130, leg: 230, third: 35, fine: 325 }[h.dir] || 180); (inn.bd = inn.bd || []).push([inn.B, ang]); } // remembered so the AI captain can see where the boundaries go
-  if (apl) { res.ap = 1; res.drs = res.w ? (res.hk === "lbw" || res.hk === "cb" ? res.hk : undefined) : (Math.abs(dv.x) < 0.25 ? "lbw" : "cb"); }
+  if (apl && !res.ump) { res.ap = 1; res.drs = res.w ? (res.hk === "lbw" || res.hk === "cb" ? res.hk : undefined) : (Math.abs(dv.x) < 0.25 ? "lbw" : "cb"); }
   if (ftOk != null) res.fo = ftOk ? 1 : 0;
   try { mindBall(m, inn, bat, bowl, res, dv.y, dv.x, res.ang); res.md = [moodFace(m, inn, bat, true), moodFace(m, inn, bowl, false)]; } catch (e) { }
-  m.last = { ...res, cf: condF(m, inn), kph: dv.kph, ax: dv.x, ay: dv.y, ln: dv.x > 0.12 ? "off" : dv.x < -0.12 ? "leg" : "st", vtype: dv.vtype || dv.d, sw: dv.sw > 0 ? "out" : dv.sw < 0 ? "in" : "seam", sp: m.sp || 1, ft: h.ft || null, tshot: h.tshot || "", bat, ns: inn.ns, bowl, int: null, del: dv.d, full: dv.y < .03, fld: inn.fld, ab: !!h.auto, n: m.n, sk: 1, tl, shot: shotLabel, dz: LZN[z], dv: { x: dv.x, y: dv.y, tx: dv.tx, ty: dv.ty, ft: !!dv.ft }, ov: `${Math.floor(inn.B / 6)}.${inn.B % 6}` };
-  ask(m, "pause", now, (res.ap ? 900 : 0) + (m.fast ? (res.w ? 1700 : res.r >= 4 ? 1300 : 800) : (res.w ? 6600 : res.r >= 6 ? 8200 : res.r >= 4 ? 7800 : res.r ? 6400 : 5000))); // time to watch the ball, the runs and the reactions before the next one
+  try { offerRun(m, inn, res, bat, bowl); } catch (e) { m.rnq = null; }
+  m.last = { ...res, tm: m.ch && m.ch.tm, cf: condF(m, inn), kph: dv.kph, ax: dv.x, ay: dv.y, ln: dv.x > 0.12 ? "off" : dv.x < -0.12 ? "leg" : "st", vtype: dv.vtype || dv.d, sw: dv.sw > 0 ? "out" : dv.sw < 0 ? "in" : "seam", sp: m.sp || 1, ft: h.ft || null, tshot: h.tshot || "", bat, ns: inn.ns, bowl, int: null, del: dv.d, full: dv.y < .03, fld: inn.fld, ab: !!h.auto, n: m.n, sk: 1, tl, shot: shotLabel, dz: LZN[z], dv: { x: dv.x, y: dv.y, tx: dv.tx, ty: dv.ty, ft: !!dv.ft }, ov: `${Math.floor(inn.B / 6)}.${inn.B % 6}` };
+  ask(m, "pause", now, res.rvq && !m.fast ? 18500 : (res.ap ? 900 : 0) + (res.rvr ? (m.introW ? 9500 : 2600) : 0) + (!m.fast && m.introW && res.w ? 3500 + (res.hk === "runout" ? 10500 : 0) : 0) + (m.fast ? (res.w ? 1700 : res.r >= 4 ? 1300 : 800) : (res.w ? 9200 : res.r >= 6 ? 8200 : res.r >= 4 ? 7800 : res.r === 3 ? 9800 : res.r === 2 ? 8300 : res.r ? 6900 : 5000))); // time to watch the ball, the runs and the reactions before the next one
 }
 function inningsOver(m) {
   const inn = cur(m), all = Math.max(1, inn.xi.length - 1);
@@ -4974,6 +5310,7 @@ const wideLines = m => { /* v342: calibrated off-side wide tramline (0.49m) so 0
 };
 /* v549: a wide that beats the keeper runs away for five wides (rare: more often down leg, from pace) */
 const wideExtra = (m, inn, W, axv, bowl, left) => {
+  if (m.tac) return 1; // v616: the app drew the ball that ran to the rope as if the batter had hit it for four
   const offS = axv == null || !isFinite(axv) ? true : axv > 0;
   const p = clamp((offS ? 0.012 : 0.035) + (isSpin(bowl) ? -0.008 : 0.006) - (left ? 0.01 : 0), 0.003, 0.05);
   if (rnd() >= p) return 1;
@@ -5032,7 +5369,13 @@ function aiShiftField(m, online) {
   inn.shOv = ov;
   const adf = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
   if (inn.shCnt >= 2) return;
-  if (bd.length < 1) return aiReadBatter(m, inn, ph, adf);
+  if (brainOn620(m, inn) && m.need === "ball" && !(m.ch && m.ch.bowl)) { try { if (brainShift620(m, inn, ph)) return; } catch (e) { if (!aiShiftField.e) { aiShiftField.e = 1; console.error("field shift", e && e.stack); } } if ((inn.aimH || []).length) return; }
+  if(inn.B%6&&inn.shCnt===0&&_alphaCrWeightFor(m,inn.bowl)){
+    const trap=AlphaCr?.trap36?.(_acApi,m,inn);
+    if(trap?.zone&&!_acApi.cover36(inn,trap.zone)&&aiTweakField(m,inn,true)){
+      inn.fld=fldOfSpots(inn.spots);inn.shCnt++;return;
+    }
+  }  if (bd.length < 1) return aiReadBatter(m, inn, ph, adf);
   const needSpread = (inn.fld === "att" && (bd.length >= 2 || overRuns(inn) >= 14)) || (inn.fld === "bal" && (bd.length >= 2 || overRuns(inn) >= 14));
   if (inn.shCnt >= 1 && !needSpread) return; // one gap-plug an over: the field must not jump around every ball
   if (needSpread) {
@@ -5089,7 +5432,7 @@ function aiReadBatter(m, inn, ph, adf) {
     for (let a = 0; a < 360; a += 15) { let runs = 0, bnd = 0; recent.forEach(z => { if (adf(z[1], a) <= 30) { runs += z[2]; if (z[2] >= 4) bnd++; } }); if (!best || runs > best.runs) best = { a, runs, bnd }; }
     if (best && best.runs >= 7) { c = best.a; deep = best.bnd >= 1; why = "zone"; }
   }
-  if (c == null || (c > 340 || c < 20)) return; // nothing to read, or it is behind the keeper
+  if (c == null) return; if (c > 335 || c < 5) c = 335; else if (c < 25) c = 25; // v620: very fine is covered by fine leg / third man; it used to be a free area
   const isDeep = n => SLOT_MAP[n] && SLOT_MAP[n][1] > .6;
   if (inn.spots.some(n => SLOT_MAP[n] && adf(SLOT_MAP[n][0], c) < 22 && isDeep(n) === deep)) return; // already covered
   const cand = Object.keys(SLOT_MAP).filter(n => isDeep(n) === deep && !inn.spots.includes(n)).sort((x, y) => adf(SLOT_MAP[x][0], c) - adf(SLOT_MAP[y][0], c));
@@ -5139,7 +5482,8 @@ function afterBall(m, now) {
     if (inn.st != null && inn.ns != null) [inn.st, inn.ns] = [inn.ns, inn.st];
     inn.prev = inn.bow; inn.bow = null; inn.ov = []; (inn.wm = inn.wm || []).push(inn.R);
     if (m._tacNext != null) { m.tac = m._tacNext; m._tacNext = undefined; say(m, m.tac ? "🎯 Pro Tactics controls are ON from this over." : "Classic controls from this over.", "info"); } /* host switched controls: takes effect between overs, never mid-ball */
-    return ask(m, "bowler", now, Math.max(60, m.fs || (m.tac ? 30 : 45)) * 1000);
+    rainStop(m, inn);
+    return ask(m, "bowler", now, bowlerMs(m, inn));
   }
   nextBall(m, now);
 }
@@ -5165,6 +5509,7 @@ function nextBall(m, now, fieldReady) {
     }
   }
   m.dv = null;
+  if (inn && inn.B === 0 && m.cur === 0 && m.introW && !m.introD && !m.fast) { m.introD = 1; m.introT = now + 48000; } /* v601: the app shows the toss, the elevens, the huddle and the openers walking in; the first ball waits for it */
   if (m.sk) ask(m, "bowl", now, (m.bs || 30) * 1000);
   else {
     m.hint = hints(m, cur(m));
@@ -5218,16 +5563,17 @@ function endInnings(m, now) {
   if (m.cur%2===0) {
     const so = m.cur >= 2;
     say(m, so ? `Super Over: ${inn.bat} ${inn.R}/${inn.W}. ${inn.bowl} need ${inn.R + 1} from 6 balls.` : `Innings over: ${inn.bat} ${inn.R}/${inn.W} in ${ovs(inn.B)} overs. ${m.inn[0].bowl} need ${inn.R + 1}.`, "info");
-    m.ph = "brk"; return ask(m, "brk", now, m.fast ? 4000 : so ? 6000 : 9000);
+    m.ph = "brk"; return ask(m, "brk", now, m.fast ? 4000 : so ? 8000 : 15000);
   }
   const a = m.inn[m.cur - 1], b = m.inn[m.cur];
   let w, txt;
   if (m.cur === 1) {
     if (b.R >= m.tgt) { w = b.bat; const wl = b.xi.length - 1 - b.W; const bl = m.ov * 6 - b.B; txt = `${w} won by ${wl} wicket${wl === 1 ? "" : "s"} (${bl} ball${bl === 1 ? "" : "s"} left)`; }
-    else if (b.R === a.R) {
-      m.so = 1; say(m, `Scores level on ${a.R}! It's going to a SUPER OVER!`, "res");
+    else if (b.R === m.tgt - 1) {
+      m.so = 1; say(m, `Scores level${m.rain ? " by DLS" : ""} on ${b.R}! It's going to a SUPER OVER!`, "res");
       m.ph = "brk"; return ask(m, "brk", now, m.fast ? 4000 : 8000);
-    } else { w = a.bat; const d = a.R - b.R; txt = `${w} won by ${d} run${d === 1 ? "" : "s"}`; }
+    } else { w = a.bat; const d = m.tgt - 1 - b.R; txt = `${w} won by ${d} run${d === 1 ? "" : "s"}`; }
+    if (txt && m.rain) txt += " (DLS)";
   } else {
     const main = m.inn[0].R;
     if (b.R >= m.tgt) w = b.bat; else if (b.R < a.R) w = a.bat;
@@ -5255,6 +5601,9 @@ const ovs = b => `${Math.floor(b / 6)}${b % 6 ? "." + (b % 6) : ""}`;
 /* ============ v317 FIRST-CLASS (multi-day) MATCHES — Career mode ============
    Two innings a side, no overs limit per innings; 90 overs a day in three sessions; declarations, the follow-on,
    wins by an innings / runs / wickets, and draws when time runs out. Only the clock and ten wickets end an innings. */
+const _b573 = (e, d) => (process.env[e] || d).split("|").map(x => x.split(",").map(Number)); /* [four, six, wicket, dot] per phase: powerplay | middle | death */
+const HUM600 = { easy: [.92, .84, 1.08, 1.1], normal: [.8, .62, 1.25, 1.35], hard: [.67, .47, 1.4, 1.7], legend: [.58, .39, 1.5, 2] }; /* fours, sixes, wickets, dots for a person batting in Pro Tactics */
+const BAL573 = { 20: _b573("BAL20", "1.35,2.2,.60,.85|1.25,2.2,.58,.80|1.9,3.6,1.0,.70"), 10: _b573("BAL10", "1.5,2.4,.95,.78|1.55,2.7,.95,.72|2.3,4.4,1.05,.62") };
 const OD_K = (process.env.OD_K || ".7,.55,1.3,.6").split(",").map(Number), FC_OVD = 90, FC_FW = +(process.env.FC_FW || .45), FC_K = (process.env.FC_K || ".6,.35,.9,1.4").split(",").map(Number);
 function fcSetup(m, days) { m.fc = { days: days || 4, fo: 0, ses: 0, day: 1, s: 0 }; m.ov = 90; return m; }
 function fcUsed(m) { let b = 0; (m.inn || []).forEach((I, k) => { if (I) b += I.B + (k < m.cur ? 12 : 0); }); return b; } /* 2 overs lost at each change of innings */
@@ -5343,10 +5692,25 @@ function batImpWait(m, now, online) {
   const I = cur(m);
   return !!(m.need === "bowler" && I && online && online(I.bat) && !online(I.bowl) && !m.imp[I.bat] && I.yet && I.yet.length && I.B > 0 && m.impSkip !== m.cur && impBatters(m, I.bat).length && now < Math.max(m.at + 15000, m.impHoldAt && m.impHoldAt >= m.at ? m.impHoldAt + 20000 : 0));
 }
+/* v613 no clock for people: while the match waits for a person who is here, nothing runs out and the computer never plays for him */
+const brkWait613 = (m, now, online) => !!(m.need === "brk" && m.br9 && online && now < m.at + 1800000 && Object.keys(m.br9).some(k => m.br9[k] === 0 && online(k)));
+function waits613(m, online) {
+  if (!online || m.fast || m.cr || m.tossHold) return false; const I = cur(m);
+  if (m.need === "ball") return !!(I && m.ch && ((!m.ch.bowl && online(I.bowl)) || (!m.ch.bat && online(I.bat))));
+  if (["call", "dec", "open", "bat", "bowler", "bowl"].includes(m.need)) { const k = sideFor(m); return !!(k && online(k)); }
+  return false;
+}
 function step(m, now, online) {
   if (m.ph === "done") return false;
+  m.nc = online && !m.fast && !m.cr && (online(m.a) || online(m.b)) ? 1 : 0;
+  if (!m.introT && m.dl && now >= m.dl - 1000 && waits613(m, online)) m.dl = now + (m.bs || 30) * 1000;
   const hasHuman = !!(online && (online(m.a) || online(m.b)));
   let didStep = false;
+  if (m.introT) {
+    const wait601 = [m.a, m.b].filter(k => m.aiT && !m.aiT[k] && online && online(k) && !(m.introR || []).includes(k));
+    if (now >= m.introT || !wait601.length) { m.introT = 0; m.at = now; if (m.need === "ball" || m.need === "bowl") m.dl = now + (m.bs || 30) * 1000; }
+    else if (m.need === "ball" || m.need === "bowl") { m.dl = Math.max(m.dl, m.introT + (m.bs || 30) * 1000); return false; }
+  }
   if (m.need === "pause") {
     if (now >= m.dl) {
       try { aiShiftField(m, online); } catch (e) { /* never block a match */ }
@@ -5362,7 +5726,7 @@ function step(m, now, online) {
     return false;
   }
   if (m.need === "brk") {
-    if (now >= m.dl) {
+    if (now >= m.dl && !brkWait613(m, now, online)) {
       startInnings(m, m.cur + 1, now);
       if (!hasHuman || m.ph === "done") return true;
       didStep = true;
@@ -5539,9 +5903,9 @@ function step(m, now, online) {
       let d0, vt, sw, ax, ay, line0 = m.aiLine || "off";
       /* the computer bowler plays by the same anti-spam rules as people, so it mixes up spot, length and variation instead of feeding the batter the same ball (it used to get punished for its own repetition) */
       for (let tryN = 0; tryN < 7; tryN++) {
-      d0 = aiDelivery(m, inn); m.ch.bowl = d0; m.ch.line = tryN > 2 && d0 !== "wide" ? ["off", "st", "leg"][tryN % 3] : line0;
+      d0 = aiDelivery(m, inn); line0=m.aiLine||"off"; m.ch.bowl = d0; m.ch.line = tryN > 2 && d0 !== "wide" ? ["off", "st", "leg"][tryN % 3] : line0;
       if (m.tac) {
-        if (d0 !== "wide" && rnd() < .15) m.ch.line = "leg";
+        if (!tactical35.has(m) && d0 !== "wide" && rnd() < .15) m.ch.line = "leg";
         const sp = isSpin(inn.bow), ars = arsenal(inn.bow);
         vt = sp ? (d0 === "googly" ? (ars.includes("K") && rnd() < .4 ? "carrom" : "googly") : d0 === "arm" ? "arm" : "stock")
           : (d0 === "slow" ? "slow" : (d0 === "good" && (ars.includes("C") || ars.includes("L")) && rnd() < .32) ? (ars.includes("C") ? "offc" : "legc") : (d0 === "good" && rnd() < .22) ? "wobble" : "pace");
@@ -5615,6 +5979,9 @@ function step(m, now, online) {
         }
       }
       if (m.tac) {
+        if (!isSpin(inn.bow) && vt === "pace" && !(m.nets && m.nets.mode)) { /* v604: the ball is what its length says: a "yorker" that lands short is a good ball or a bouncer */
+          const was = m.ch.bowl; if (was === "york" && ay > .24) m.ch.bowl = ay >= .66 ? "bounce" : "good"; else if (was === "bounce" && ay < .5) m.ch.bowl = ay < .16 ? "york" : "good"; else if (was === "good" && ay < .13) m.ch.bowl = "york";
+        }
         m.ch.vtype = vt; m.ch.uiDel = vt; m.ch.sw = sw; m.ch.ax = ax; m.ch.ay = ay;
         m.dl = now + (m.bs || 60) * 1000; // 1-minute timer starts now for the batter!
         m.ch.bAt = now;
@@ -5626,6 +5993,8 @@ function step(m, now, online) {
     return ch || didStep;
   }
   const side = sideFor(m);
+  if (m.tossHold) { if (now < m.tossHold) return didStep; askXi(m, now); return true; }
+  if (!m.fast && !online(side) && (m.need === "dec" || m.need === "call") && now < m.at + (m.need === "dec" ? 10500 : 4000)) return didStep; /* v596: the coin lands before a computer captain speaks */
   if (m.need === "hit" && m.dv) { // let everyone watch the ball come down before a computer batter plays it
     const due = m.at + (m.dv.pre || SK_PRE) + m.dv.T * 1000 * .8;
     if ((!online(side) && now >= due) || now >= m.dl) { const a = aiHit(m, cur(m)); if (online(side)) a.auto = true; submit(m, side, "hit", a, now); return true; }
@@ -5653,9 +6022,25 @@ function roundRobin(ts) {
     for (let i = 0; i < n / 2; i++) { const a = t[i], b = t[n - 1 - i]; if (a && b) pairs.push(r % 2 ? [b, a] : [a, b]); }
     rounds.push(pairs); t.splice(1, 0, t.pop());
   }
+  return fairHomes(ts, rounds);
+}
+/* v606: everybody gets the same number of home matches (or one more). Before, two teams of ten had 6 and the others 4. The first name of a pair plays at home. */
+function fairHomes(ts, rounds) {
+  const h = {}, last = {}; ts.forEach(k => { h[k] = 0; last[k] = 0; });
+  for (const rd of rounds) for (const p of rd) {
+    const [a, b] = p;
+    if (h[b] < h[a] || (h[b] === h[a] && last[b] < last[a])) { p[0] = b; p[1] = a; }
+    h[p[0]]++; last[p[0]] = Math.max(1, last[p[0]] + 1); last[p[1]] = Math.min(-1, last[p[1]] - 1);
+  }
+  const all = rounds.flat(), at = (x, y) => all.find(p => p[0] === x && p[1] === y), flip = p => { p.reverse(); };
+  for (let g = 0; g < 60; g++) {
+    const s = ts.slice().sort((x, y) => h[y] - h[x]), hi = s[0], lo = s[s.length - 1]; if (h[hi] - h[lo] < 2) break;
+    const d = at(hi, lo); if (d) flip(d); else { const c = ts.find(k => at(hi, k) && at(k, lo)); if (!c) break; flip(at(hi, c)); flip(at(c, lo)); }
+    h[hi]--; h[lo]++;
+  }
   return rounds;
 }
-function createTour(s, ov, bs, now, mode, tac, lg, nf, bth, fs, legs) {
+function createTour(s, ov, bs, now, mode, tac, lg, nf, bth, fs, legs, gate) {
   if ((tac || mode === "skill") && ![10, 15, 20, 30, 45, 60].includes(bs)) bs = 20; // Pro tactics & Skill: chosen time for the bowler, then the same for the batter
   const fsVal = [10, 15, 20, 30, 45, 60, 90].includes(Number(fs)) ? Number(fs) : 30;
   const teams = Object.keys(s.teams).filter(k => s.teams[k].sq.length);
@@ -5668,7 +6053,9 @@ function createTour(s, ov, bs, now, mode, tac, lg, nf, bth, fs, legs) {
     : lg ? Array.from({ length: lg }, (_, i) => [i % 2 ? [teams[1], teams[0]] : [teams[0], teams[1]]]) : [];
   const t = { created: now, mode: ["auto", "skill"].includes(mode) ? mode : "play", ov, bs, fs: fsVal, teams, rounds: tourRounds, ri: 0, stage: teams.length > 2 || lg ? "league" : "final", nf: lg && nf ? 1 : 0, ms: [], res: [], ps: {}, wait: 0, champ: null, mid: 0, tac: tac ? 1 : 0 };
   if (bth) t.bth = bth;
-  startRound(t, s, now);
+  /* v557: the season opens with the schedule; round 1 starts only when every human team taps Ready */
+  if (Array.isArray(gate) && gate.length && t.mode !== "auto") { t.gate0 = 1; t.need = gate.join(","); t.rdy = {}; }
+  else startRound(t, s, now);
   return t;
 }
 function startRound(t, s, now) {
@@ -5707,8 +6094,9 @@ function table(t) {
     const A = row[r.a], B = row[r.b], full = r.ov * 6;
     A.p++; B.p++;
     if (r.w === "tie") { A.t++; B.t++; A.pts++; B.pts++; } else { row[r.w].w++; row[r.w].pts += 2; row[r.w === r.a ? r.b : r.a].l++; }
-    const bA = r.sa.all ? full : r.sa.b, bB = r.sb.all ? full : r.sb.b;
-    A.rf += r.sa.r; A.bf += bA; A.ra += r.sb.r; A.ba += bB; B.rf += r.sb.r; B.bf += bB; B.ra += r.sa.r; B.ba += bA;
+    const dA = r.dls && r.dls.k === r.a, dB = r.dls && r.dls.k === r.b; /* v602: after rain the side that batted first counts with the DLS par score in the shorter overs */
+    const bA = dA || r.sa.all ? full : r.sa.b, bB = dB || r.sb.all ? full : r.sb.b, rA = dA ? r.dls.r : r.sa.r, rB = dB ? r.dls.r : r.sb.r;
+    A.rf += rA; A.bf += bA; A.ra += rB; A.ba += bB; B.rf += rB; B.bf += bB; B.ra += rA; B.ba += bA;
   });
   const out = Object.values(row);
   out.forEach(x => x.nrr = x.bf && x.ba ? +(x.rf / (x.bf / 6) - x.ra / (x.ba / 6)).toFixed(3) : 0);
@@ -5845,7 +6233,7 @@ function recordMatch(t, m) {
     const k = teamOf(i), risk = pace && heavy ? (t.tired[i] ? .07 : .03) : .006;
     if (!m.isShowcase && !hurt[k] && !t.inj[i] && rnd() < risk) { hurt[k] = 1; t.inj[i] = 1; t.news.push(`🚑 ${nm(i)} (${k}) picked up a niggle and will miss the next match.`); } }
   if (!m.isShowcase) { try { coachTrain(t, m, batImp, bowlImp); } catch (e) { /* the coach never blocks a match */ } }
-  t.res.push({ id: m.id, stage: t.stage, a: m.a, b: m.b, ov: m.ov, w: m.res.w, txt: m.res.txt, pom: m.res.pom, so: !!m.res.so, sa: sc(m.a), sb: sc(m.b), tb, tw, imp: m.imp, card });
+  t.res.push({ id: m.id, stage: t.stage, a: m.a, b: m.b, ov: m.ov, w: m.res.w, txt: m.res.txt, pom: m.res.pom, so: !!m.res.so, dls: m.rain ? { r: m.rain.tgt - 1, k: m.inn[0].bat } : undefined, sa: sc(m.a), sb: sc(m.b), tb, tw, imp: m.imp, card });
 }
 
 /* v293 AI COACH: every team (people's and the computer's) has the same AI coach. After each match he looks after his squad:
@@ -5907,6 +6295,9 @@ function coachTrain(t, m, batImp, bowlImp) {
       } else {
         d = ((b != null && b < -.3) || oppSpinHeavy) ? "spin_reading" : OPEN.has(nm(i)) ? "strike_rotation" : "power_hitting";
       }
+      { const fz = t.coach.focus && t.coach.focus[team]; /* v557: the owner's training focus from the Coach tab */
+        const FB = { power: "power_hitting", spin: "spin_reading", rotation: "strike_rotation" }, FW = { death: "yorker_accuracy", newball: "swing_seam", slower: "slower_ball" };
+        if (fz && !bowlFirst && FB[fz]) d = FB[fz]; else if (fz && bowlFirst && FW[fz]) d = FW[fz]; }
       const g = t.coach.g[i] = t.coach.g[i] || [0, 0], k = bowlFirst ? 1 : 0, add = (isYoung(i) ? .30 : .18) * (k === 1 && d === "yorker_accuracy" ? Math.min(1.15, phil.deathPrep) : k === 0 && d === "spin_reading" ? Math.min(1.15, phil.spinPrep) : 1), before = g[k];
       g[k] = +Math.min(COACH_CAP, g[k] + add).toFixed(2);
       // v388: Gradual persistent 0-100 background skill mastery raised by AI Coach after every match
@@ -6021,6 +6412,12 @@ function crRebase(m, d, now) { /* after a fast-forward the clock fields point in
 /* returns true when the tournament state changed */
 function tourStep(t, s, now, online) {
   if (!t || t.stage === "done") return false;
+  if (t.gate0) { /* v557: waiting for everyone to tap Ready before round 1 */
+    const hum = k => !!(s && s.teams && s.teams[k] && !s.teams[k].ai && !s.teams[k].auto);
+    const need = String(t.need || "").split(",").filter(k => k && hum(k)); const nk = need.join(",");
+    if (!need.length || need.every(k => t.rdy && t.rdy[k])) { t.gate0 = 0; t.rdy = {}; t.need = ""; startRound(t, s, now); return true; }
+    if (t.need !== nk) { t.need = nk; return true; } return false;
+  }
   let ch = false;
   if (t.mode === "auto") online = () => false;
   const hasActiveHuman = t.ms.some(m => m.ph !== "done" && (online(m.a) || online(m.b)));
@@ -6079,10 +6476,12 @@ function tourStep(t, s, now, online) {
       }
     }
     // v474: Manual pauses NEVER auto-resume after 10 minutes — supports multi-day friend tournaments!
+    if (m.pz && m.pz.to && now >= m.pz.until) { const d = now - m.pz.at; if (m.dl) m.dl += d; if (m.at) m.at += d; say(m, `▶ Timeout over — play resumes.`, "info"); m.pz = null; ch = true; } /* v552: a strategic timeout lasts 2.5 minutes at most */
+    try { if (coachTick(m, now, k => isHumTm(k) && online(k))) ch = true; } catch (e) { }
     if (m.pz) continue; // paused: nothing moves until someone resumes
     if (m.ph !== "done") { // watchdog: if both sides locked in but ball stalled, kick after 20s; never force-start toss/XI for humans
       const sg = m.n + ":" + m.need + ":" + m.dl + ":" + (m.ch ? Object.keys(m.ch).join("") : "");
-      const waitingHumanStart = (m.ph === "toss" || m.need === "xi") && (isHumTm(m.a) || isHumTm(m.b));
+      const waitingHumanStart = ((m.ph === "toss" || m.need === "xi") && (isHumTm(m.a) || isHumTm(m.b))) || waits613(m, onl) || brkWait613(m, now, onl);
       if (!m.wd || m.wd.sg !== sg) m.wd = { sg, at: now };
       else if (!waitingHumanStart && now - m.wd.at > ((m.need === "ball" && m.ch && m.ch.bat && m.ch.bowl) ? 20000 : 120000)) { m.dl = now - 1; m.wd.at = now; if (m.need === "ball" && m.ch) m.ch.bAt = m.ch.bAt || now; ch = true; }
     }
@@ -6129,29 +6528,213 @@ function setField(m, team, f) {
     inn.spots = presetSpots(f, ph);
     inn.cust = inn.spots.slice();
   }
-  if (m.ch) m.ch.fldOpen = 0; if (m.need === "ball" || m.need === "bowl") { const now = Date.now(); m.dl = now + (m.bs || 30) * 1000; m.at = now; } say(m, `🧲 ${team} change the field: ${FNAME[f]}.`, "info"); return true;
+  if (m.ch) m.ch.fldOpen = 0; if (m.need === "ball" || m.need === "bowl") { fldKeep(m); } say(m, `🧲 ${team} change the field: ${FNAME[f]}.`, "info"); return true;
 }
 /* pause / resume a match (either team playing in it) */
+/* ===================== v552 COACH ROOM =====================
+   Every team's coach now has a role in the match (humans included):
+   - a GAME PLAN chosen before ball 1 (small effect, all match),
+   - one STRATEGIC TIMEOUT per innings: a talk with the coach (ready-made answers from the match data, no AI service),
+     ending with a 2-over plan (bigger effect, 12 balls) and calming rattled players. Computer teams take theirs too.
+   - one-line TIPS between overs, a SCOUTING note before the match and a REVIEW after it.
+   Effects are small (2.5% game plan, 6% timeout plan) and scale with the coach's match skill. */
+const CPLAN = {
+  bat: {
+    attack:  { n: "Attack now", d: "Go after the bowling: more boundaries, a little more risk", f: { 4: 1, 6: 1.2, w: .6, d: -.5 } },
+    rotate:  { n: "Rotate the strike", d: "Ones and twos, keep the board moving, no silly risks", f: { 1: 1, 2: .8, d: -.8, w: -.4 } },
+    protect: { n: "Protect wickets", d: "Low risk now, build a platform for the end", f: { w: -1, 4: -.35, 6: -.6, d: .3 } }
+  },
+  bowl: {
+    squeeze: { n: "Squeeze", d: "Stump to stump, build dots and frustration", f: { d: 1, 1: -.3, 4: -.4, 6: -.3 } },
+    wickets: { n: "Attack for wickets", d: "Full and probing, catchers in", f: { w: 1, 4: .35, 6: .2 } },
+    death:   { n: "Yorkers & slower balls", d: "Take the big shot away", f: { 6: -1, 4: -.35, 1: .3, w: .2 } }
+  }
+};
+const C_WEAK = { spinW: "spin", shortW: "the short ball", slowW: "slower balls", wideW: "wide lines outside off", yorkW: "yorkers", paceW: "raw pace" };
+const C_STR = { pace: "pace", spin: "spin", short: "short balls", wide: "width", pow: "power hitting", slow: "slower balls", york: "full balls" };
+const C_FLAVOR = {
+  pace_blitz: ["Pace and nerve win this.", "Hit the hard length, finish with yorkers."],
+  spin_architect: ["Spin will strangle them.", "Choke the middle overs and the wickets come."],
+  star_hunter: ["Back your stars.", "Big players win big moments."],
+  moneyball: ["Play the percentages.", "Small edges add up."],
+  balanced_builder: ["Stay calm, trust the process.", "One over at a time."]
+};
+function cDir(m, team) { m._cdir = m._cdir || {}; if (!m._cdir[team]) { let d = null; try { d = _CoachesMod && _CoachesMod.coachDirective ? _CoachesMod.coachDirective(team) : null; } catch (e) { } m._cdir[team] = { name: (d && d.name) || "Coach", style: (d && d.style) || "balanced_builder", mul: clamp(1 + (((d && d.skill) || 85) - 85) * 0.03, .85, 1.25) }; } return m._cdir[team]; }
+function cCtx(m, team) {
+  const inn = m.inn[m.cur]; if (!inn) return null;
+  const tb = TB(m, inn), left = Math.max(0, tb - inn.B), bat = inn.bat === team, chase = m.cur % 2 === 1 && m.inn[m.cur - 1];
+  const tgt = chase ? m.inn[m.cur - 1].R + 1 : null, need = chase ? tgt - inn.R : null;
+  const rr = inn.B ? inn.R / inn.B * 6 : 0, req = chase && left ? need / left * 6 : null;
+  const ph = inn.B < tb * .3 ? "pp" : inn.B < tb * .8 ? "mid" : "death", par = Math.round(m.ov * 8.4);
+  return { inn, tb, left, bat, chase: !!chase, tgt, need, rr, req, ph, par, ov: `${Math.floor(inn.B / 6)}.${inn.B % 6}` };
+}
+function cPick(m, team, side) { /* the plan this coach recommends right now, and why */
+  const c = cCtx(m, team), st = cDir(m, team).style; if (!c) return { id: side === "bat" ? "rotate" : "squeeze", why: "" };
+  const { inn, left, req, rr, ph } = c;
+  if (side === "bat") {
+    if (c.chase && req != null && (req > rr + 2 || (left <= 24 && req > 9))) return { id: "attack", why: `the rate has climbed to ${req.toFixed(1)}` };
+    if (inn.W >= 5 && left > 30) return { id: "protect", why: `we've lost ${inn.W} already` };
+    if (ph === "death") return { id: "attack", why: "it's the death overs" };
+    if (ph === "pp" && inn.W <= 1) return st === "moneyball" || st === "balanced_builder" ? { id: "rotate", why: "a steady start sets up the innings" } : { id: "attack", why: "the field is up" };
+    return st === "star_hunter" || st === "pace_blitz" ? { id: "attack", why: "we have the hitters to go now" } : { id: "rotate", why: "keep the scoreboard moving" };
+  }
+  if (ph === "death") return { id: "death", why: "they'll be swinging at everything" };
+  if (c.chase && req != null && req > 10) return { id: "squeeze", why: `they need ${req.toFixed(1)} an over, make every ball count` };
+  if (ph === "pp") return st === "spin_architect" ? { id: "squeeze", why: "dots early build pressure" } : { id: "wickets", why: "early wickets break an innings" };
+  return st === "star_hunter" || st === "pace_blitz" ? { id: "wickets", why: "a wicket now kills their momentum" } : { id: "squeeze", why: "the middle overs are where we squeeze" };
+}
+function cBowlersLeft(m, inn) { const q = quota(m); return (inn.bx || []).map(i => ({ i, o: (inn.bw[i] ? inn.bw[i].b : 0) / 6, w: inn.bw[i] })).filter(x => x.w || isBowler(x.i)).map(x => ({ ...x, left: Math.max(0, q - Math.ceil(x.o - 1e-9)), econ: x.w && x.w.b ? x.w.r / x.w.b * 6 : null })); }
+function cGap(m, inn) { let best = 180, bs = -1; for (let a = 0; a < 360; a += 5) { const g = gaps(a, inn.fld, inn.spots), sc = Math.min(g.inner, 25) + Math.min(g.deep, 30); if (sc > bs) { bs = sc; best = a; } } return posName(best, true); }
+function cScoring(inn) { const z = (inn.zm || []).filter(x => inn.B - x[0] <= 18); if (z.length < 3) return null; let best = null, bn = 0; for (const x of z) { const near = z.filter(y => adiff(x[1], y[1]) <= 20); const r = near.reduce((a, y) => a + y[2], 0); if (near.length >= 3 && r > bn) { bn = r; best = x[1]; } } return best == null ? null : { pos: posName(best, true), r: bn }; }
+function cDanger(m, team) { /* the opposition danger: their best batter still to come or at the crease, or their best and weakest bowler */
+  const c = cCtx(m, team); if (!c) return [];
+  const { inn } = c, out = [];
+  if (!c.bat) {
+    const cand = [inn.st, inn.ns, ...(inn.yet || [])].filter(i => i != null).sort((a, b) => batSkill(b) - batSkill(a))[0];
+    if (cand != null) { const [s, w] = traits(cand); out.push(`${nm(cand)} is their danger man — strong on ${C_STR[s] || s}, but he struggles against ${C_WEAK[w] || w}.`); }
+  } else {
+    const L = cBowlersLeft(m, inn).filter(x => x.left > 0);
+    const best = L.slice().sort((a, b) => bowlSkill(b.i) - bowlSkill(a.i))[0], weak = L.slice().sort((a, b) => (b.econ || 0) - (a.econ || 0) || bowlSkill(a.i) - bowlSkill(b.i))[0];
+    if (best) out.push(`${nm(best.i)} has ${best.left} over${best.left > 1 ? "s" : ""} left — respect him, see him off.`);
+    if (weak && (!best || weak.i !== best.i)) out.push(`Target ${nm(weak.i)}${weak.econ != null ? ` (going at ${weak.econ.toFixed(1)})` : ""} — that's where our runs are.`);
+  }
+  return out;
+}
+function cOpen(m, team) {
+  const c = cCtx(m, team), d = cDir(m, team); if (!c) return [];
+  const { inn } = c, L = [];
+  if (c.bat) L.push(c.chase ? `We need ${c.need} off ${c.left} balls — ${c.req != null ? c.req.toFixed(1) : "-"} an over. We're going at ${c.rr.toFixed(1)}.` : `${inn.R}/${inn.W} after ${c.ov} overs. Par here is around ${c.par}.`);
+  else L.push(c.chase ? `They need ${c.need} off ${c.left} — ${c.req != null ? c.req.toFixed(1) : "-"} an over.` : `They're ${inn.R}/${inn.W} after ${c.ov}. Par is around ${c.par}.`);
+  if (c.chase && c.req != null) L.push(c.bat ? (c.req > c.rr + 2 ? "We're behind the rate. We need one big over, soon." : c.req < c.rr - 1 ? "We're ahead. No need to panic, just keep wickets." : "It's level. Whoever wins the next two overs wins this.") : (c.req > 11 ? "They're under pressure. Keep it tight and they'll gift us wickets." : c.req < 7 ? "They're cruising. We need wickets now, not dots." : "It's in the balance."));
+  L.push(...cDanger(m, team).slice(0, 1));
+  const f = C_FLAVOR[d.style] || C_FLAVOR.balanced_builder; L.push(f[(inn.B / 6 | 0) % f.length]);
+  return L;
+}
+function cAnswer(m, team, topic) {
+  const c = cCtx(m, team); if (!c) return "Let's wait for the next innings.";
+  const { inn } = c, side = c.bat ? "bat" : "bowl";
+  if (topic === "plan") { const p = cPick(m, team, side), P = CPLAN[side][p.id]; return `My call: ${P.n}. ${P.d}. Why? Because ${p.why}.`; }
+  if (topic === "danger") { const d = cDanger(m, team); return d.length ? d.join(" ") : "No one stands out. Play the ball, not the name."; }
+  if (topic === "field") {
+    if (c.bat) return `Their field leaves the biggest gap at ${cGap(m, inn)}. Aim there and we'll get our runs.`;
+    const z = cScoring(inn); return z ? `They've taken ${z.r} runs around ${z.pos} lately. Put a man there.` : `Nothing clear yet. Keep the ${c.ph === "death" ? "long-on, long-off and deep square" : "single saved and one man deep on each side"}.`;
+  }
+  if (topic === "bowl") {
+    if (c.bat) { const st = inn.st != null ? inn.bt[inn.st] : null; return st && st.b >= 8 ? `${nm(inn.st)} is set (${st.r} off ${st.b}). Let him take more of the strike.` : `Both batters are still new. Give them two overs to settle before the big shots.`; }
+    const L = cBowlersLeft(m, inn).filter(x => x.left > 0 && x.i !== inn.bow);
+    if (!L.length) return "We're out of options — whoever's left has to do it.";
+    const [, w] = inn.st != null ? traits(inn.st) : [null, null];
+    const fit = L.find(x => (w === "spinW" && isSpin(x.i)) || (w === "paceW" && !isSpin(x.i) && bowlSkill(x.i) >= 80) || (w === "yorkW" && special(x.i) && special(x.i).d === "york") || (w === "shortW" && !isSpin(x.i)) || (w === "slowW" && !isSpin(x.i)));
+    const pick = fit || L.slice().sort((a, b) => bowlSkill(b.i) - bowlSkill(a.i))[0];
+    const keep = c.ph !== "death" ? L.filter(x => !isSpin(x.i) && bowlSkill(x.i) >= 85 && x.left >= 1)[0] : null;
+    return `${nm(pick.i)} next${fit && inn.st != null ? ` — ${last(inn.st)} struggles against ${C_WEAK[w] || "it"}` : ""}.${keep && keep.i !== pick.i ? ` Save ${last(keep.i)} for the death.` : ""}`;
+  }
+  return cOpen(m, team).join(" ");
+}
+function cTip(m, team) {
+  const c = cCtx(m, team); if (!c) return null;
+  const { inn } = c;
+  if (!c.bat) {
+    const z = cScoring(inn); if (z && z.r >= 8) return `They keep scoring around ${z.pos} — think about a man there.`;
+    const L = cBowlersLeft(m, inn).filter(x => x.w && x.w.b >= 12 && x.econ >= 11); if (L.length) return `${last(L[0].i)} is going at ${L[0].econ.toFixed(1)} — maybe give him a break.`;
+    if (inn.st != null) { const [, w] = traits(inn.st); return `${last(inn.st)} struggles against ${C_WEAK[w] || w}.`; }
+    return null;
+  }
+  if (c.chase && c.req != null && c.req > c.rr + 2.5 && c.left > 6) return `Rate's up to ${c.req.toFixed(1)}. We need a boundary this over.`;
+  const d = cDanger(m, team); return d[d.length - 1] || null;
+}
+function cScout(m, team) {
+  const opp = team === m.a ? m.b : m.a, xi = (m.xi && m.xi[opp]) || []; if (!xi.length) return [];
+  const bt = xi.slice().sort((a, b) => batSkill(b) - batSkill(a))[0], bw = xi.filter(i => isBowler(i)).sort((a, b) => bowlSkill(a) - bowlSkill(b))[0];
+  const L = []; if (bt != null) { const [s, w] = traits(bt); L.push(`Danger man: ${nm(bt)} — strong on ${C_STR[s] || s}, weak against ${C_WEAK[w] || w}.`); }
+  if (bw != null) L.push(`Their weakest bowling option is ${nm(bw)}. Target his overs.`);
+  return L;
+}
+function cReview(m, team) {
+  const mine = m.inn.filter(I => I && I.bat === team && !I.so)[0], theirs = m.inn.filter(I => I && I.bowl === team && !I.so)[0]; if (!mine || !theirs) return [];
+  const L = [], won = m.res && m.res.w === team;
+  L.push(won ? "Well played. A good win." : m.res && m.res.w === "tie" ? "A tie. Small margins." : "Not our day. Here's what I saw:");
+  const bats = Object.entries(mine.bt).filter(([, b]) => b.b > 0).sort((a, b) => b[1].r - a[1].r);
+  if (bats[0]) L.push(`Batting: ${nm(+bats[0][0])} top-scored with ${bats[0][1].r} off ${bats[0][1].b}.${mine.W >= 7 ? " We lost too many wickets — protect the middle order next time." : ""}`);
+  const bw = Object.entries(theirs.bw).filter(([, w]) => w.b >= 6).map(([i, w]) => ({ i: +i, e: w.r / w.b * 6, w: w.w }));
+  const best = bw.slice().sort((a, b) => b.w - a.w || a.e - b.e)[0], worst = bw.slice().sort((a, b) => b.e - a.e)[0];
+  if (best) L.push(`Bowling: ${nm(best.i)} was the pick (${best.w} wkt${best.w === 1 ? "" : "s"}, econ ${best.e.toFixed(1)}).`);
+  if (worst && worst.e >= 10 && (!best || worst.i !== best.i)) L.push(`${nm(worst.i)} went at ${worst.e.toFixed(1)} — rethink his role or his field.`);
+  return L;
+}
+function cApply(m, inn, p) { /* game plan + timeout plan effects on this ball */
+  if (!m.gp && !m.tp) return;
+  const add = (f, k) => { for (const key in f) if (p[key] != null) p[key] *= Math.max(.5, 1 + f[key] * k); };
+  for (const [team, side] of [[inn.bat, "bat"], [inn.bowl, "bowl"]]) {
+    const cm = cDir(m, team).mul, g = m.gp && m.gp[team], t = m.tp && m.tp[team];
+    if (g && g[side] && CPLAN[side][g[side]]) add(CPLAN[side][g[side]].f, .025 * cm);
+    if (t && t.side === side && t.inn === m.cur && inn.B < t.to && CPLAN[side][t.id]) add(CPLAN[side][t.id].f, .06 * cm);
+  }
+}
+function cCalm(m, team) { const inn = m.inn[m.cur]; if (!inn || !inn.md) return; for (const k in inn.md) { const i = +k, ours = inn.bat === team ? inn.xi.includes(i) : (inn.bx || []).includes(i); if (ours && inn.md[k] < 0) inn.md[k] = +(inn.md[k] * .4).toFixed(3); } }
+function cTimeoutOk(m, team) { const inn = m.inn[m.cur]; return !!(inn && m.ph === "inn" && m.cur < 2 && !inn.so && !m.pz && !m.pzq && (team === m.a || team === m.b) && !(m.tou && m.tou[team] && m.tou[team][m.cur]) && inn.B >= 6 && inn.B % 6 === 0 && inn.B <= TB(m, inn) - 6); }
+function cPlanTalk(m, team) { const c = cCtx(m, team), side = c && c.bat ? "bat" : "bowl", rec = cPick(m, team, side); return { side, rec: rec.id, opts: Object.entries(CPLAN[side]).map(([id, P]) => ({ id, n: P.n, d: P.d })) }; }
+function coachAct(m, team, a, v, now) {
+  if (!m || (team !== m.a && team !== m.b)) return false;
+  m.ct = m.ct || {}; const ct = m.ct[team] = m.ct[team] || {};
+  if (a === "gp") { const i0 = m.inn[0]; if (i0 && (m.cur > 0 || i0.B >= 6)) return false; const b = v && CPLAN.bat[v.bat] ? v.bat : null, w = v && CPLAN.bowl[v.bowl] ? v.bowl : null; if (!b && !w) return false; m.gp = m.gp || {}; m.gp[team] = { ...(m.gp[team] || {}), ...(b ? { bat: b } : {}), ...(w ? { bowl: w } : {}) }; return true; }
+  if (a === "to") {
+    if (!cTimeoutOk(m, team)) return false;
+    (m.tou = m.tou || {})[team] = { ...(m.tou[team] || {}), [m.cur]: 1 };
+    m.pz = { by: team, at: now, to: 1, until: now + 600000 };
+    ct.talk = { inn: m.cur, open: cOpen(m, team), qa: [], ...cPlanTalk(m, team), pick: null, coach: cDir(m, team).name };
+    cCalm(m, team); say(m, `⏱ ${team} take a strategic timeout — ${cDir(m, team).name} has the players in a huddle.`, "info"); return true;
+  }
+  const inTO = m.pz && m.pz.to && m.pz.by === team && ct.talk;
+  if (a === "q") { if (!inTO || !["plan", "danger", "field", "bowl"].includes(v) || ct.talk.qa.length >= 8) return false; ct.talk.qa.push({ q: v, a: cAnswer(m, team, v) }); return true; }
+  if (a === "tp") { if (!inTO || !CPLAN[ct.talk.side][v]) return false; const inn = m.inn[m.cur]; (m.tp = m.tp || {})[team] = { side: ct.talk.side, id: v, inn: m.cur, to: inn.B + 12 }; ct.talk.pick = v; return true; }
+  if (a === "end") { if (!inTO) return false; const d = now - m.pz.at; if (m.dl) m.dl += d; if (m.at) m.at += d; m.pz = null; say(m, `▶ Play resumes after the ${team} timeout.`, "info"); return true; }
+  return false;
+}
+function coachTick(m, now, isHum) { /* game plans, between-over tips, computer timeouts, scouting and the review */
+  if (!m || m.nets) return false; let ch = false; m.ct = m.ct || {};
+  for (const team of [m.a, m.b]) {
+    const ct = m.ct[team] = m.ct[team] || {};
+    if (!ct.scout && m.xi && m.xi[m.a] && m.xi[m.b]) { ct.scout = cScout(m, team); ct.coach = cDir(m, team).name; ct.style = cDir(m, team).style; ch = true; }
+    if (!(m.gp && m.gp[team]) && m.xi && m.xi[team]) { const st = cDir(m, team).style; (m.gp = m.gp || {})[team] = { bat: st === "pace_blitz" || st === "star_hunter" ? "attack" : "rotate", bowl: st === "pace_blitz" ? "death" : st === "star_hunter" ? "wickets" : "squeeze" }; ch = true; }
+  }
+  if (m.ph === "done") { for (const team of [m.a, m.b]) { const ct = m.ct[team]; if (ct && !ct.rev) { ct.rev = cReview(m, team); ch = true; } } return ch; }
+  const inn = m.inn[m.cur]; if (!inn || m.ph !== "inn" || inn.so || m.cur >= 2) return ch;
+  const key = m.cur + ":" + inn.B; if (inn.B % 6 !== 0 || inn.B === 0 || m._ctk === key) return ch; m._ctk = key;
+  const tb = TB(m, inn);
+  for (const team of [m.a, m.b]) {
+    const ct = m.ct[team], hum = isHum ? isHum(team) : false;
+    if (hum) { const x = cTip(m, team); if (x) { ct.tip = { k: key, x }; ch = true; } continue; }
+    if (!(m.tou && m.tou[team] && m.tou[team][m.cur]) && inn.B <= tb - 6) { /* computer coach's timeout: batting side around 60% of the innings, bowling side around 40% or when the runs are flowing */
+      const bat = inn.bat === team, rr = inn.B ? inn.R / inn.B * 6 : 0;
+      const go = bat ? inn.B >= tb * .6 : (inn.B >= tb * .4 || (inn.B >= tb * .25 && rr > 10));
+      if (go) { (m.tou = m.tou || {})[team] = { ...(m.tou[team] || {}), [m.cur]: 1 }; const side = bat ? "bat" : "bowl", p = cPick(m, team, side); (m.tp = m.tp || {})[team] = { side, id: p.id, inn: m.cur, to: inn.B + 12 }; cCalm(m, team); say(m, `⏱ ${team} strategic timeout — ${cDir(m, team).name}: "${CPLAN[side][p.id].n}".`, "info"); ch = true; }
+    }
+  }
+  return ch;
+}
 function pauseMatch(m, team, on, now) {
   if (!m || m.ph === "done" || (team !== m.a && team !== m.b)) return false;
   if (on) { if (m.pz || m.pzq) return false; m.pzn = m.pzn || {}; m.pzn[team] = (m.pzn[team] || 0) + 1; m.pzq = team; return true; }
   if (m.pzq) { m.pzq = 0; return true; }
-  if (!m.pz) return false; const d = now - m.pz.at; if (m.dl) m.dl += d; if (m.at) m.at += d; say(m, `▶ ${team} resumed the match.`, "info"); m.pz = null; return true;
+  if (!m.pz) return false; if (m.pz.to && m.pz.by !== team) return false; /* v552: only the team that called a timeout can end it early */ const d = now - m.pz.at; if (m.dl) m.dl += d; if (m.at) m.at += d; say(m, `▶ ${team} resumed the match.`, "info"); m.pz = null; return true;
 }
 /* what phones receive: hide the side choices until the ball is bowled */
 /* the "⭐ Suggested" pick on the bowler / next-batter cards is what the Smart AI itself would choose here (phase roles, death overs saved, matchups) */
 function sugFor(m, inn) { if (!inn || (m.need !== "bowler" && m.need !== "bat")) return undefined; if (m._sgN === m.n) return m._sg; let v; try { v = m.need === "bowler" ? aiBowler(m, inn) : aiNextBat(m, inn, false); } catch (e) { v = undefined; } m._sgN = m.n; m._sg = v; return v; }
+const VN_PUB = Object.fromEntries(Object.entries(VENUES).map(([k, v]) => [k, [v.n, v.c]])); /* v554: home grounds for the fixtures list */
 function pubTour(t, now) {
   if (!t) return null;
   const lv = {}, ids = new Set(Object.keys(t.rDelta || {})); for (const m of t.ms) for (const i in (m.lv || {})) ids.add(i); for (const i of ids) { const d = liveFor(t, +i); if (d[0] || d[1]) lv[i] = d; } /* the live rating swing the engine uses, for the app to show */
-  return { ...t, lv, fbw: undefined, bth: undefined, tfm: undefined, look: undefined, wl: undefined, res: t.res.map(({ card, ...x }) => x), tb: table(t), wait: t.wait ? Math.max(0, t.wait - now) : 0, ms: t.ms.map(m => { const inn = m.inn[m.cur];
+  return { ...t, vn: VN_PUB, lv, fbw: undefined, bth: undefined, tfm: undefined, look: undefined, wl: undefined, res: t.res.map(({ card, ...x }) => x), tb: table(t), wait: t.wait ? Math.max(0, t.wait - now) : 0, ms: t.ms.map(m => { const inn = m.inn[m.cur];
     const isDone = m.ph === "done"; /* v374: the QA logs (~45 KB) travel only once, when the match is over */
     const cleanInn = m.inn.map(I => I ? { ...I, lz: undefined, bd: undefined, spotHist: undefined, batShHist: undefined, zm: undefined, aimH: undefined, qaBalls: isDone ? I.qaBalls : undefined, qaFlags: isDone ? I.qaFlags : undefined, qaOvers: isDone ? I.qaOvers : undefined } : I);
-    return { ...m, lv: undefined, rvq: m.rvq ? { side: m.rvq.side } : undefined, _pendRes: undefined, inn: cleanInn, /* never send the true DRS answer to the phones */ com: (m.com || []).slice(0, 10), hint: (m.need === "ball" && (!m.ch || !m.ch.bowl)) ? m.hint : undefined, bth: undefined, tfm: undefined, look: undefined, xi: undefined, ts: undefined, sheet: (m.need === "xi" && m.ts) ? { xi: m.xi, done: { [m.a]: !!m.ts[m.a], [m.b]: !!m.ts[m.b] } } : undefined, bench: m.bench ? Object.fromEntries(Object.entries(m.bench).map(([k, v]) => [k, (v || []).slice(0, 12)])) : undefined, lr: undefined, lrs: undefined, wpk: undefined, wd: undefined, aiT: undefined, ch: { bat: !!m.ch.bat, bowl: !!m.ch.bowl, fldOpen: m.ch.fldOpen ? 1 : undefined, line: m.tac && m.ch.bowl ? m.ch.line : undefined, del: m.tac && m.ch.bowl ? m.ch.bowl : undefined, sw: m.tac && m.ch.bowl ? m.ch.sw : undefined, vtype: m.tac && m.ch.bowl ? m.ch.vtype : undefined, bside: m.tac && m.ch.bowl ? m.ch.bside : undefined, ax: m.tac && m.ch.bowl ? m.ch.ax : undefined, ay: m.tac && m.ch.bowl ? m.ch.ay : undefined }, left: m.dl ? Math.max(0, m.dl - (m.pz ? m.pz.at : now)) : 0, q: quota(m),
+    return { ...m, lv: undefined, rvq: m.rvq ? { side: m.rvq.side } : undefined, _pendRes: undefined, _rr: undefined, inn: cleanInn, /* never send the true DRS answer to the phones */ com: (m.com || []).slice(0, 10), hint: (m.need === "ball" && (!m.ch || !m.ch.bowl)) ? m.hint : undefined, bth: undefined, tfm: undefined, look: undefined, xi: undefined, ts: undefined, sheet: (m.need === "xi" && m.ts) ? { xi: m.xi, done: { [m.a]: !!m.ts[m.a], [m.b]: !!m.ts[m.b] } } : undefined, bench: m.bench ? Object.fromEntries(Object.entries(m.bench).map(([k, v]) => [k, (v || []).slice(0, 12)])) : undefined, lr: undefined, lrs: undefined, wpk: undefined, wd: undefined, aiT: undefined, ch: { bat: !!m.ch.bat, bowl: !!m.ch.bowl, fldOpen: m.ch.fldOpen ? 1 : undefined, line: m.tac && m.ch.bowl ? m.ch.line : undefined, del: m.tac && m.ch.bowl ? m.ch.bowl : undefined, sw: m.tac && m.ch.bowl ? m.ch.sw : undefined, vtype: m.tac && m.ch.bowl ? m.ch.vtype : undefined, bside: m.tac && m.ch.bowl ? m.ch.bside : undefined, ax: m.tac && m.ch.bowl ? m.ch.ax : undefined, ay: m.tac && m.ch.bowl ? m.ch.ay : undefined }, left: m.dl ? Math.max(0, m.dl - (m.pz ? m.pz.at : now)) : 0, q: quota(m),
       sg: sugFor(m, inn), _sg: undefined, _sgN: undefined, h2h: undefined, cf: inn ? condF(m, inn) : undefined,
       el: m.need === "bowler" && inn ? eligible(m, inn) : [], fa: m.need === "bowler" && inn ? fieldsAllowed(m, inn) : [],
       ibb: m.need === "bowler" && inn && inn.yet && inn.yet.length ? impBatters(m, inn.bat) : undefined, ib: m.need === "bowler" && inn ? impBowlers(m, inn.bowl) : (m.need === "bat" || m.need === "open") && inn ? impBatters(m, inn.bat) : [] }; }) };
 }
 const tourFp = t => !t ? "" : [t.stage, t.ri, t.res.length, t.ms.map(m => m.ph + m.cur + ":" + (m.inn[m.cur] ? m.inn[m.cur].W + "/" + Math.floor(m.inn[m.cur].B / 6) : "")).join(",")].join("|");
 
-module.exports = { setDevGains, setDevEffects, choosePitch, pitchOpts, nbTake, wpTake, wpShadowTake, nbGet: () => NB_W, nbbGet: () => NBB_W || NB_W, wpGet: () => WP_W, wpBatOn: () => WP_BAT_ON, _nbOpt: NB_OPT, _nbFeat: nbFeat, _wpBatFeat: wpBatFeat, _nbSet: w => { NB_W = w; }, _nbbSet: w => { NBB_W = w; }, _wpSet: w => { WP_W = w; }, _wpBatSwitch: v => { WP_BAT_ON = !!v; }, banditGet: () => BANDIT_Q, _banditSet: q => { if (q && q.bat && q.bowl) BANDIT_Q = q; }, banditOn: () => BANDIT_ON, _banditSwitch: v => { BANDIT_ON = !!v; }, banditStats, cfrGet: () => CFR_Q, _cfrSet: q => { if (q && q.reg && q.val) CFR_Q = q; }, batAiOn: () => BAT_AI_ON, bowlAiOn: () => BOWL_AI_ON, _batAiSwitch: v => { BAT_AI_ON = !!v; }, _bowlAiSwitch: v => { BOWL_AI_ON = !!v; }, cfrStats, residualOn: () => RESIDUAL_AI_ON, _residualSwitch: v => { RESIDUAL_AI_ON = !!v; }, alphaCrOn: () => ALPHACR_ON, _alphaCrSwitch: v => { ALPHACR_ON = !!v; }, alphaCrGet: () => ALPHACR_W, _alphaCrSet: w => { if (w && w.V) ALPHACR_W = w; }, alphaCrStats, _alphaCrApi: _acApi, nbWicketVal, mindScout, mindLearnt, mindWeak, duelOf, _mind: () => ({ DUEL, WKM, PAT }), venueFor, refreshVenue, crIsCapt, fcSetup, _crMoment: crMoment, setupNets, netsFinish, _AIK: AIK, _LENW: LENW, ACAD_DRILLS, devSkills, runDrill, autoTrainSquad, effBatRating, effBowlRating, review, xiPen, perfTake, perfMu, liveFor, baseBatSkill, baseBowlSkill, baseFldSkill, getSubStats, bowlPhase, ixDump, ixLoad, ixInfo, ixScore, setLookTeams, muTake, muSet, BSTY, WSTY, FINISH, ANCHOR, setSpots, setField, roleOf, pauseMatch, SK_PACE, SK_SPIN, aiBowl, aiHit, shotProf, ballKind, shotLevel, bestShotFor, pickRealShot, createTour, tourStep, submit, pubTour, tourFp, table, step, createMatch, teamXI, bestXI, batSkill, bowlSkill, isSpin, ballProbs, fieldsAllowed, INTENTS, PACE, SPIN_D, FIELDS, quota, aiDelivery, aiBowler, isLegend, isYoung };
+function setTrainFocus(t, team, f) { const ok = ["auto", "power", "spin", "rotation", "death", "newball", "slower"]; if (!t || !ok.includes(f)) return false; t.coach = t.coach || { g: {}, log: {}, phil: {}, debrief: {}, n: 0 }; t.coach.focus = t.coach.focus || {}; if (f === "auto") delete t.coach.focus[team]; else t.coach.focus[team] = f; return true; }
+module.exports = { setTrainFocus, coachAct, CPLAN, _coachTick: coachTick, setDevGains, setDevEffects, choosePitch, pitchOpts, nbTake, wpTake, wpShadowTake, nbGet: () => NB_W, nbbGet: () => NBB_W || NB_W, wpGet: () => WP_W, wpBatOn: () => WP_BAT_ON, _nbOpt: NB_OPT, _nbFeat: nbFeat, _wpBatFeat: wpBatFeat, _nbSet: w => { NB_W = w; }, _nbbSet: w => { NBB_W = w; }, _wpSet: w => { WP_W = w; }, _wpBatSwitch: v => { WP_BAT_ON = !!v; }, banditGet: () => BANDIT_Q, _banditSet: q => { if (q && q.bat && q.bowl) BANDIT_Q = q; }, banditOn: () => BANDIT_ON, _banditSwitch: v => { BANDIT_ON = !!v; }, banditStats, cfrGet: () => CFR_Q, _cfrSet: q => { if (q && q.reg && q.val) CFR_Q = q; }, batAiOn: () => BAT_AI_ON, bowlAiOn: () => BOWL_AI_ON, _batAiSwitch: v => { BAT_AI_ON = !!v; }, _bowlAiSwitch: v => { BOWL_AI_ON = !!v; }, cfrStats, residualOn: () => RESIDUAL_AI_ON, _residualSwitch: v => { RESIDUAL_AI_ON = !!v; }, alphaCrOn: () => ALPHACR_ON, _alphaCrSwitch: v => { ALPHACR_ON = !!v; }, alphaCrGet: () => ALPHACR_W, _alphaCrSet: w => { if (w && w.V) ALPHACR_W = w; }, alphaCrStats, _alphaCrApi: _acApi, nbWicketVal, mindScout, mindLearnt, mindWeak, duelOf, _mind: () => ({ DUEL, WKM, PAT }), venueFor, refreshVenue, crIsCapt, fcSetup, _crMoment: crMoment, setupNets, netsFinish, _AIK: AIK, _LENW: LENW, ACAD_DRILLS, devSkills, runDrill, autoTrainSquad, effBatRating, effBowlRating, review, xiPen, perfTake, perfMu, liveFor, baseBatSkill, baseBowlSkill, baseFldSkill, getSubStats, bowlPhase, ixDump, ixLoad, ixInfo, ixScore, setLookTeams, muTake, muSet, BSTY, WSTY, FINISH, ANCHOR, setSpots, setField, roleOf, pauseMatch, SK_PACE, SK_SPIN, aiBowl, aiHit, shotProf, ballKind, shotLevel, bestShotFor, pickRealShot, createTour, tourStep, submit, pubTour, tourFp, table, step, createMatch, teamXI, bestXI, runMore, noReview, intro: (m, side, done) => { if (done) { (m.introR = m.introR || []).includes(side) || m.introR.push(side); } else if (!m.introD) m.introW = 1; }, batSkill, bowlSkill, isSpin, ballProbs, fieldsAllowed, INTENTS, PACE, SPIN_D, FIELDS, quota, aiDelivery, aiBowler, isLegend, isYoung };
