@@ -16,7 +16,7 @@ LEG:"Bipul Sharma,AR,74*;Anureet Singh,BOWL,74*;Y Venugopal Rao,BAT,76*;T Suman,
 IPL26:"Eshan Malinga,BOWL,83;Allah Ghazanfar,BOWL,82;Auqib Dar,BOWL,81;Blessing Muzarabani,BOWL,81;Cooper Connolly,AR,83;Corbin Bosch,AR,82;Jamie Overton,AR,82;Prashant Veer,AR,81;Kartik Sharma,WK,81;Mangesh Yadav,AR,80"
 };
 const CR={}; /* v310 career players: per-slot batting/bowling skills (see setCareer) */
-const P=[];Object.values(D).forEach(g=>g.split(";").forEach(t=>{const[a,b,c]=t.split(","),r=parseInt(c);P.push([a,b,r>=93?2:r>=90?1.5:r>=87?1.25:r>=84?1:r>=80?.75:r>=77?.5:r>=74?.3:.2,r,c.endsWith("*")?"L":""])}));
+const P=[];Object.values(D).forEach(g=>g.split(";").forEach(t=>{const[a,b,c]=t.split(","),r0=parseInt(c),r=r0>=90||r0<80?r0:Math.min(91,r0+Math.round((r0-79)*.3));/* v576: the depth players are lifted closer to the stars (84->86, 86->88, 88->91), the 90+ icons stay where they are */P.push([a,b,r>=93?2:r>=90?1.5:r>=87?1.25:r>=84?1:r>=80?.75:r>=77?.5:r>=74?.3:.2,r,c.endsWith("*")?"L":""])}));
 const OS=new Set("Eshan Malinga;Allah Ghazanfar;Blessing Muzarabani;Cooper Connolly;Corbin Bosch;Jamie Overton;Matthew Hayden;Michael Hussey;Dwayne Bravo;Faf du Plessis;Muttiah Muralitharan;Shane Watson;Matheesha Pathirana;Noor Ahmad;Kieron Pollard;Lasith Malinga;Quinton de Kock;Trent Boult;Tim David;Ryan Rickelton;AB de Villiers;Chris Gayle;Glenn Maxwell;Dale Steyn;Josh Hazlewood;Phil Salt;Jacques Kallis;Sunil Narine;Andre Russell;Brendon McCullum;Mitchell Starc;Shakib Al Hasan;Lockie Ferguson;David Warner;Anrich Nortje;Mitchell Marsh;Tristan Stubbs;Mustafizur Rahman;Jake Fraser-McGurk;Marcus Stoinis;Liam Livingstone;Sam Curran;Marco Jansen;Shaun Marsh;Jonny Bairstow;Jos Buttler;Shane Warne;Ben Stokes;Jofra Archer;Steve Smith;Wanindu Hasaranga;Shimron Hetmyer;Travis Head;Heinrich Klaasen;Pat Cummins;Kane Williamson;Aiden Markram;Rashid Khan;David Miller;Kagiso Rabada;Matthew Wade;Josh Little;Rahmanullah Gurbaz;Nicholas Pooran;Kyle Mayers;Mark Wood;Shamar Joseph;Adam Gilchrist;Andrew Symonds;Herschelle Gibbs;Brett Lee;Shaun Tait;Ricky Ponting;Mahela Jayawardene;Kumar Sangakkara;Glenn McGrath;Albie Morkel;Sanath Jayasuriya".split(";"));
 const SPIN=new Set("Allah Ghazanfar;Cooper Connolly;Prashant Veer;Mangesh Yadav;Digvesh Rathi;Vignesh Puthur;M Siddharth;Bipul Sharma;Ramesh Powar;Kumar Kartikeya;Marlon Samuels;Yusuf Pathan;Pragyan Ojha;Pawan Negi;Rahul Sharma;Iqbal Abdulla;Shahbaz Nadeem;Murugan Ashwin;Jayant Yadav;Shahbaz Ahmed;Shadab Jakati;Murali Kartik;JP Duminy;David Hussey;Imran Tahir;Daniel Vettori;Johan Botha;Ajantha Mendis;R Ashwin;Yuzvendra Chahal;Kuldeep Yadav;Rashid Khan;Sunil Narine;Varun Chakravarthy;Ravindra Jadeja;Axar Patel;Muttiah Muralitharan;Harbhajan Singh;Anil Kumble;Shane Warne;Wanindu Hasaranga;Noor Ahmad;Ravi Bishnoi;Washington Sundar;Amit Mishra;Piyush Chawla;Shakib Al Hasan;Yuvraj Singh;Rahul Tewatia;Sanath Jayasuriya;Krunal Pandya;Glenn Maxwell;Liam Livingstone;Abhishek Sharma;Deepak Hooda;Krishnappa Gowtham;Riyan Parag".split(";"));
 const YOUNG=new Set("Auqib Dar;Prashant Veer;Kartik Sharma;Mangesh Yadav;Cooper Connolly;Allah Ghazanfar;Eshan Malinga;Digvesh Rathi;Vignesh Puthur;Ashwani Kumar;Prince Yadav;Kuldeep Sen;M Siddharth;Akash Singh;Tilak Varma;Rinku Singh;Harshit Rana;Prithvi Shaw;Prabhsimran Singh;Yashasvi Jaiswal;Riyan Parag;Dhruv Jurel;Abhishek Sharma;Nitish Kumar Reddy;Umran Malik;Sai Sudharsan;Mayank Yadav;Ravi Bishnoi;Mohsin Khan;Ayush Badoni;Kumar Kartikeya;Mukesh Choudhary;Akash Deep;Yash Thakur;Priyansh Arya;Vaibhav Suryavanshi;Ashutosh Sharma;Nehal Wadhera;Angkrish Raghuvanshi;Abdul Samad;Sameer Rizvi;Shubham Dubey;Atharva Taide;Ramandeep Singh;Naman Dhir;Harpreet Brar;Arshad Khan;Vipraj Nigam;Ajay Mandal;Abhishek Porel;Anuj Rawat;Robin Minz;Kumar Kushagra;Yash Dayal;Tushar Deshpande;Suyash Sharma;Rahul Chahar;Vaibhav Arora;Anshul Kamboj;Shivam Mavi;Vijaykumar Vyshak;Mayank Markande;Akash Madhwal;Kartik Tyagi;Chetan Sakariya;Rasikh Salam;Simarjeet Singh;Yudhvir Singh;Gurnoor Brar;Kamlesh Nagarkoti;Ishan Porel;Devdutt Padikkal;Washington Sundar;Sarfaraz Khan;Matheesha Pathirana;Noor Ahmad;Tristan Stubbs;Jake Fraser-McGurk;Sam Curran;Marco Jansen;Rahmanullah Gurbaz;Shamar Joseph;Cameron Green;Harry Brook;Rachin Ravindra;Will Jacks;Dewald Brevis;Gerald Coetzee;Maheesh Theekshana;Fazalhaq Farooqi;Azmatullah Omarzai;Jacob Bethell;Spencer Johnson;Naveen-ul-Haq;Mujeeb Ur Rahman;Nuwan Thushara;Pathum Nissanka;Kamindu Mendis;Mitchell Owen;Ryan Rickelton;Sherfane Rutherford".split(";"));
@@ -34,10 +34,11 @@ const _byAuctionRank = P.map((p, i) => i).sort((a, b) => P[b][3] - P[a][3] || P[
 const MQ = new Set(_byAuctionRank.slice(0, 16));
 const isUncappedPlayer = i => P[i][2] <= 0.30 || (YOUNG && YOUNG.has(P[i][0]) && P[i][2] <= 0.50 && P[i][3] <= 80);
 
-function _buildCanonicalIPLSets() {
-  const m1 = _byAuctionRank.slice(0, 8);
-  const m2 = _byAuctionRank.slice(8, 16);
-  const rest = _byAuctionRank.slice(16);
+function _buildCanonicalIPLSets(rank576) {
+  const R576 = rank576 || _byAuctionRank;
+  const m1 = R576.slice(0, 8);
+  const m2 = R576.slice(8, 16);
+  const rest = R576.slice(16);
   const pool20 = rest.filter(i => P[i][2] <= 0.20);
   const mainRest = rest.filter(i => P[i][2] > 0.20);
   const cap = mainRest.filter(i => !isUncappedPlayer(i));
@@ -136,10 +137,12 @@ const IPL_SET_META = _IPL_DATA.meta;
 const so = i => (IPL_SET_META[i] ? IPL_SET_META[i].setNo : 99);
 const setName = i => (IPL_SET_META[i] ? IPL_SET_META[i].label : "Auction Pool");
 const setCode = i => (IPL_SET_META[i] ? IPL_SET_META[i].code : "POOL");
-function buildIPLAuctionOrder(shuf) {
+function buildIPLAuctionOrder(shuf, avail) {
   const sFn = typeof shuf === "function" ? shuf : (arr => arr.slice().sort(() => Math.random() - 0.5));
   const order = [], sl = [];
-  for (const st of IPL_SETS) {
+  /* v576 fresh pool: the sets (and the marquee) are rebuilt from this season's registered players */
+  const SETS576 = avail && avail.size ? _buildCanonicalIPLSets(_byAuctionRank.filter(i => avail.has(i))).sets : IPL_SETS;
+  for (const st of SETS576) {
     const drawn = sFn(st.players.slice());
     for (const idx of drawn) {
       order.push(idx);
@@ -227,9 +230,9 @@ const SLOTS=[["Slip",-26,-92,0],["Gully",-58,-68,0],["Point",-82,-34,0],["Cover"
 const slotOf=n=>SLOTS.find(a=>a[0]===n);
 function spotStats(sp){const o={deep:0,leg:0,behind:0,offD:0,offI:0,legD:0,legI:0};for(const n of sp){const q=slotOf(n);if(!q)continue;if(q[3])o.deep++;if(q[1]>0){o.leg++;if(q[2]<-74)o.behind++}if(q[1]<0){q[3]?o.offD++:o.offI++}else{q[3]?o.legD++:o.legI++}}return o}
 /* phase: 0 powerplay, 1 middle, 2 death */
-const maxOut=ph=>ph===0?2:5;
+const maxOut=ph=>ph===0?2:ph===2?5:4;
 function spotsLegal(sp,ph){if(!Array.isArray(sp)||sp.length!==9||new Set(sp).size!==9||sp.some(n=>!slotOf(n)))return"Pick 9 different fielding spots";const k=spotStats(sp);if(k.deep>maxOut(ph))return"Max "+maxOut(ph)+" outside the circle in this phase";if(k.leg>5)return"Max 5 on the leg side";if(k.behind>2)return"Max 2 behind square leg";return""}
-const PRESPOT={att:["Slip","Gully","Point","Cover","Mid-off","Mid-on","Midwicket","Square leg","Short fine leg"],bal:["Slip","Point","Cover","Mid-off","Mid-on","Midwicket","Short fine leg","Deep point","Deep square leg"],balm:["Point","Cover","Mid-off","Mid-on","Square leg","Short fine leg","Third man","Deep cover","Deep midwicket"],def:["Third man","Point","Deep cover","Cover","Mid-off","Long-on","Midwicket","Deep square leg","Short fine leg"],death:["Third man","Point","Deep cover","Long-off","Long-on","Mid-on","Deep midwicket","Square leg","Short fine leg"]}; /* v521: balanced 360-deg IPL presets, no 160-deg leg-side desert or off-side double-stacking */
+const PRESPOT={att:["Slip","Gully","Point","Cover","Mid-off","Mid-on","Midwicket","Square leg","Short fine leg"],bal:["Slip","Point","Cover","Mid-off","Mid-on","Midwicket","Square leg","Deep cover","Fine leg"],balm:["Slip","Point","Cover","Mid-off","Mid-on","Midwicket","Long-on","Deep cover","Fine leg"],def:["Deep point","Deep cover","Long-off","Long-on","Short fine leg","Point","Cover","Mid-off","Midwicket"],death:["Third man","Deep cover","Long-off","Long-on","Deep midwicket","Point","Cover","Mid-off","Square leg"]};
 const presetSpots=(f,ph)=>{if(ph===0&&(f==="def"||f==="death"))return PRESPOT.bal.slice();if(ph===1&&f==="death")return PRESPOT.def.slice();return(f==="bal"&&ph>0?PRESPOT.balm:PRESPOT[f]||PRESPOT.bal).slice();};
 const fldOfSpots=sp=>{const d=spotStats(sp).deep;return d<=1?"att":d<=3?"bal":d===4?"def":"death"};
 /* ---- bowling arsenal & batting repertoire: what each player can really do (so a bowler only has HIS variations, a batter only HIS shots) ----
@@ -502,11 +505,20 @@ function getSubStats(i) {
   const fAvg = 0.35 * cat + 0.25 * agi + 0.20 * arm + 0.20 * div;
   const fShift = f0 - fAvg;
   const fld = { cat: cl(cat + fShift, 40, 99), agi: cl(agi + fShift, 40, 99), arm: cl(arm + fShift, 40, 99), div: cl(div + fShift, 40, 99) };
+  { /* v579 age: older players lose a step in the field (speed, dives, throw), catching holds up; the young are a touch quicker */
+    const ag = ageGroup(i);
+    const d = ag === "old" ? [-2, -8, -5, -8] : ag === "vet" ? [-1, -4, -2, -4] : ag === "young" ? [0, 3, 0, 2] : null;
+    if (d) { fld.cat = cl(fld.cat + d[0], 40, 99); fld.agi = cl(fld.agi + d[1], 40, 99); fld.arm = cl(fld.arm + d[2], 40, 99); fld.div = cl(fld.div + d[3], 40, 99); }
+  }
 
   const out = { bat, bowl, fld, phase: ph };
   if (!CR[i]) _SUB_CACHE[i] = out;
   return out;
 }
+/* v579 age groups (approximate ages in 2026). Legends (retired greats) count as old. */
+const AGE_OLD = new Set("Faf du Plessis;R Ashwin;Ambati Rayudu;Rohit Sharma;Virat Kohli;Dinesh Karthik;Sunil Narine;Andre Russell;Ajinkya Rahane;Bhuvneshwar Kumar;Wriddhiman Saha;Matthew Wade;Mohit Sharma;Mohammed Shami;Shahbaz Nadeem;Jayant Yadav;Saurabh Tiwary;Ishant Sharma;Umesh Yadav;Karn Sharma;Siddharth Kaul;Moeen Ali;Mohammad Nabi;Tim Southee;Jason Roy;David Willey;Chris Woakes;Wayne Parnell;Rilee Rossouw;Keshav Maharaj;Tabraiz Shamsi;Chris Jordan;Reeza Hendricks;Ravindra Jadeja;Glenn Maxwell;Trent Boult;Mitchell Starc;David Miller;Jason Behrendorff;Adil Rashid;Andrew Tye;Liam Dawson;Krishnappa Gowtham;Sheldon Jackson;Gurkeerat Singh Mann;Rishi Dhawan;Manish Pandey;Murugan Ashwin;Rassie van der Dussen;Marcus Stoinis;Jonny Bairstow;Jos Buttler;Suryakumar Yadav;Yuzvendra Chahal;Mark Wood;Harshal Patel".split(";"));
+const AGE_VET = new Set("Josh Hazlewood;Quinton de Kock;Adam Zampa;Sam Billings;Matt Henry;Daniel Sams;Lockie Ferguson;Mandeep Singh;Ankit Rajpoot;Barinder Sran;Jaydev Unadkat;Evin Lewis;Shai Hope;Kyle Mayers;Jason Holder;Alex Carey;Tim Seifert;Litton Das;Mitchell Marsh;Pat Cummins;Hardik Pandya;KL Rahul;Jasprit Bumrah;Dushmantha Chameera;Shardul Thakur;Krunal Pandya;Axar Patel;Mayank Agarwal;Sandeep Sharma;Rahul Tewatia;Deepak Chahar;Nitish Rana;Rahul Tripathi;Karun Nair;Vijay Shankar;Mohammed Siraj;Kuldeep Yadav;Sanju Samson;Ben Stokes;Daryl Mitchell;Devon Conway;Mitchell Santner;Rovman Powell;Nathan Ellis;Akeal Hosein;Sean Abbott;Pawan Negi;Shreyas Gopal;Abhinav Manohar;KS Bharat;Vishnu Vinod;Mukesh Kumar;Venkatesh Iyer;Heinrich Klaasen;Aiden Markram;Travis Head;T Natarajan;Anrich Nortje;Liam Livingstone".split(";"));
+function ageGroup(i) { const p = P[i]; if (!p) return "prime"; const n = p[0]; if (p[4] === "L" || AGE_OLD.has(n)) return "old"; if (AGE_VET.has(n)) return "vet"; if (YOUNG.has(n)) return "young"; return "prime"; }
 function clamp01(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
 
 /* v310 career mode: 8 reserved player slots at the END of P. They never appear in auctions, squads or lists
