@@ -1,42 +1,42 @@
 {
-  "at": "2027-01-02T04:27:32.519Z",
-  "winPct": 51.2,
+  "at": "2027-01-02T12:55:43.414Z",
+  "winPct": 55.6,
   "matches": 160,
   "phases": {
     "pp": {
-      "batRPO": 7.46,
-      "champBatRPO": 7.36,
-      "batBallsPerWkt": 11.7,
-      "champBallsPerWkt": 11.4,
+      "batRPO": 7.88,
+      "champBatRPO": 7.39,
+      "batBallsPerWkt": 12.3,
+      "champBallsPerWkt": 10.2,
       "intents": {
-        "neu": 1804,
-        "agg": 1949,
-        "hard": 653,
-        "def": 6
+        "neu": 1442,
+        "hard": 811,
+        "def": 8,
+        "agg": 2145
       }
     },
     "mid": {
-      "batRPO": 8.86,
-      "champBatRPO": 8.63,
-      "batBallsPerWkt": 11.9,
-      "champBallsPerWkt": 11.5,
+      "batRPO": 9.06,
+      "champBatRPO": 8.5,
+      "batBallsPerWkt": 13.1,
+      "champBallsPerWkt": 12.3,
       "intents": {
-        "hard": 1251,
-        "agg": 3102,
-        "neu": 2036,
-        "def": 38
+        "neu": 1948,
+        "hard": 1531,
+        "agg": 3343,
+        "def": 18
       }
     },
     "death": {
-      "batRPO": 10.37,
-      "champBatRPO": 9.36,
-      "batBallsPerWkt": 8.3,
-      "champBallsPerWkt": 8.1,
+      "batRPO": 9.47,
+      "champBatRPO": 9.39,
+      "batBallsPerWkt": 8.2,
+      "champBallsPerWkt": 8.2,
       "intents": {
-        "hard": 1029,
-        "agg": 312,
-        "neu": 366,
-        "def": 3
+        "hard": 1048,
+        "agg": 469,
+        "neu": 453,
+        "def": 5
       }
     }
   },
@@ -53,9 +53,9 @@
     }
   },
   "notes": [
-    "Intents in the powerplay: neu 41%, agg 44%, hard 15%, def 0%",
-    "Intents in the middle overs: hard 19%, agg 48%, neu 32%, def 1%",
-    "Intents in the death overs: hard 60%, agg 18%, neu 21%, def 0%",
-    "Losses batting first: 36, losses chasing: 42"
+    "Intents in the powerplay: neu 33%, hard 18%, def 0%, agg 49%",
+    "Intents in the middle overs: neu 28%, hard 22%, agg 49%, def 0%",
+    "Intents in the death overs: hard 53%, agg 24%, neu 23%, def 0%",
+    "Losses batting first: 31, losses chasing: 40"
   ]
 }
