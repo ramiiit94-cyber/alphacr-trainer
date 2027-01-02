@@ -1,5 +1,5 @@
 {
-  "currentElo": 1803,
+  "currentElo": 1812,
   "history": [
     {
       "gen": 9,
@@ -96,6 +96,15 @@
       "delta": 13,
       "abWinPct": 51.9,
       "rulesWinPct": 62.5
+    },
+    {
+      "at": "2027-01-02T04:27:51.176Z",
+      "gen": 20,
+      "games": 11070,
+      "elo": 1812,
+      "delta": 9,
+      "abWinPct": 51.2,
+      "rulesWinPct": 65
     }
   ]
 }
